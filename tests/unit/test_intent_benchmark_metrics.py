@@ -37,6 +37,15 @@ def test_gold_labels_validate_the_owning_class_not_only_the_method_name(tmp_path
         resolve_gold(tmp_path, "owner.py", "Another.target")
 
 
+def test_gold_labels_score_the_name_line_after_explicit_continuation(tmp_path):
+    (tmp_path / "owner.py").write_bytes(b"class Owner:\n    async def \\\n        target(self): pass\n")
+    gold = [["owner.py", "Owner.target", resolve_gold(tmp_path, "owner.py", "Owner.target")]]
+    result = metrics([{"symbol": hit(line=2)}], gold)
+    assert result["gold_ranks"] == [1]
+    assert result["recall_at_5"] == result["reciprocal_rank"] == 1
+    assert metrics([{"symbol": hit(line=1)}], gold)["gold_ranks"] == [None]
+
+
 async def test_benchmark_unsupported_platform_exits_before_filesystem_contact(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("unsupported benchmark contacted its inputs or output")

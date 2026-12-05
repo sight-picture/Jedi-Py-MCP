@@ -4,24 +4,17 @@
 
 ## Overview
 
-Python Refactor MCP (python-refactor-mcp) is a local MCP server that performs Python code analysis and refactoring entirely on your machine. It does not collect, transmit, or store any personal data or telemetry.
-
-## Data Collection
-
-This server collects **no data**. Specifically:
-
-- **No telemetry** is sent to any remote service.
-- **No analytics** or usage tracking is performed.
-- **No personal information** is collected, stored, or shared.
-- **No network requests** are made by the server itself. All operations (Pyright, Jedi, rope) run locally against files on your filesystem.
+Python Refactor MCP (python-refactor-mcp) performs Python code analysis and refactoring on your machine. The MCP server sends no telemetry and performs no analytics or usage tracking.
 
 ## Data Processing
 
-The server reads and writes Python source files within the workspace directory you configure. File modifications occur only when you explicitly opt in via the `apply=True` parameter on refactoring tools. No data leaves your machine.
+The server reads Python source files within your workspace. File modifications occur only when you explicitly opt in via the `apply=True` parameter on refactoring tools.
 
-## Third-Party Services
+## Local Ollama Ranking
 
-This server does not integrate with any third-party services, APIs, or remote endpoints.
+When `intent_search` finds candidates, the MCP server checks the configured local Ollama service's installed model inventory with `GET /api/tags`. This request uses numeric loopback HTTP and carries no query or candidate source. If the requested local model is installed, the MCP server sends `POST /api/chat` to the same service. This ranking request includes your query, bounded candidate source and declaration excerpts, and candidate identifiers such as candidate IDs, symbol and container names, and workspace-relative file paths.
+
+Ollama runs as a separate process with behavior governed by its own configuration.
 
 ## Contact
 

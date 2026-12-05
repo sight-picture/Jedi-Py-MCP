@@ -15,7 +15,6 @@ import json
 import os
 import sys
 import time
-import tokenize
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -56,25 +55,30 @@ def metrics(hits: list[dict[str, Any]], gold: list[list[Any]]) -> dict[str, Any]
     }
 
 
-def _declarations(node: ast.AST, parents: tuple[str, ...] = ()) -> Iterator[tuple[str, int]]:
+def _declarations(
+    node: ast.AST, parents: tuple[str, ...] = ()
+) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             qualified = (*parents, child.name)
-            yield ".".join(qualified), child.lineno - 1
+            yield ".".join(qualified), child
             yield from _declarations(child, qualified)
         else:
             yield from _declarations(child, parents)
 
 
 def resolve_gold(workspace: Path, suffix: str, name: str) -> int:
+    from python_refactor_mcp.tools.search.intent import declaration_name_token, decode_source
+
     matches = [f for f in workspace.rglob(Path(suffix).name) if f.as_posix().endswith(suffix)]
     if len(matches) != 1:
         raise ValueError(f"Expected one gold file for {suffix}; found {len(matches)}")
-    with tokenize.open(matches[0]) as source:
-        definitions = [line for qualified, line in _declarations(ast.parse(source.read())) if qualified == name]
+    text = decode_source(matches[0].read_bytes())
+    definitions = [declaration for qualified, declaration in _declarations(ast.parse(text)) if qualified == name]
     if len(definitions) != 1:
         raise ValueError(f"Expected one declaration {name} in {suffix}; found {len(definitions)}")
-    return definitions[0]
+    line, _, _ = declaration_name_token(text.split("\n"), definitions[0])
+    return line
 
 
 def _require_windows() -> None:

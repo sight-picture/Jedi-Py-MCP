@@ -40,7 +40,7 @@ just --list  # see all available recipes
 
 ## Privacy Policy
 
-Runs entirely on your local machine — no telemetry, no network requests, no data transmitted externally.
+Python Refactor MCP runs locally with no telemetry. When `intent_search` finds candidates, it checks the configured local Ollama service's model inventory with `GET /api/tags` over numeric loopback HTTP. If the requested local model is installed, the MCP server sends the query, bounded candidate source excerpts and candidate identifiers to that same service for ranking. Ollama runs as a separate process with behavior governed by its own configuration.
 
 - Full policy: [`PRIVACY.md`](PRIVACY.md)
 

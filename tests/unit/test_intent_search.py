@@ -225,6 +225,36 @@ def test_native_enumeration_keeps_healthy_siblings(source, monkeypatch):
     assert (failure.file_path, failure.phase, failure.error_type) == (str(hidden), "enumerate", "PermissionError")
 
 
+async def test_native_enumeration_identity_mismatch_prevents_source_read_and_model_request(source, monkeypatch):
+    entries = native._entries
+    mismatches = []
+
+    def change_enumerated_identity(directory, deadline):
+        for entry in entries(directory, deadline):
+            if entry.name == source.name:
+                mismatches.append(entry.name)
+                file_id = entry.file_id
+                entry = replace(entry, file_id=bytes([file_id[0] ^ 1]) + file_id[1:])
+            yield entry
+
+    def unexpected_read(*args):
+        pytest.fail("source bytes were read through a handle with the wrong enumerated identity")
+
+    def unexpected_request(request):
+        pytest.fail("model request made for a rejected candidate")
+
+    monkeypatch.setattr(native, "_entries", change_enumerated_identity)
+    monkeypatch.setattr(native, "_read_file", unexpected_read)
+    install_transport(monkeypatch, unexpected_request)
+    result = await intent.intent_search(source.parent, "workspace request", 1)
+
+    assert mismatches == [source.name]
+    assert result.items == [] and result.candidate_count == result.scanned_files == 0
+    assert result.model_status == "not_needed"
+    (failure,) = result.scan_failures
+    assert (failure.file_path, failure.phase, failure.error_type) == (str(source), "read", "SourceBoundaryError")
+
+
 @pytest.mark.parametrize("next_offset,name_bytes", [(1, 2), (88, 4), (0, 511), (0, 3), (0, 0)])
 def test_native_enumeration_rejects_malformed_records(next_offset, name_bytes):
     page = ctypes.create_string_buffer(native._PAGE_BYTES)
@@ -502,6 +532,66 @@ async def test_verified_root_pin_releases_after_call_result(source, monkeypatch,
         assert result.model_status == "ranked"
     (pin,) = pins
     assert closes.count(pin) == 1
+
+
+async def test_cancelled_freshness_keeps_root_pin_until_worker_retires(source, monkeypatch):
+    loop = asyncio.get_running_loop()
+    entered_freshness = asyncio.Event()
+    worker_retired = asyncio.Event()
+    pin_closed = asyncio.Event()
+    release_worker = Event()
+    api = native._native()
+    close = api.close
+    collect = intent.collect_candidates
+    read_source = native.read_source
+    pins = []
+    closes = []
+    leases = 0
+
+    def capture(root, query):
+        snapshot = collect(root, query)
+        pins.append(snapshot.root_pin._handle.value)
+        return snapshot
+
+    def track_close(handle):
+        result = close(handle)
+        if handle in pins:
+            closes.append(handle)
+            loop.call_soon_threadsafe(pin_closed.set)
+        return result
+
+    def pause_freshness(*args):
+        loop.call_soon_threadsafe(entered_freshness.set)
+        assert release_worker.wait(10)
+        return read_source(*args)
+
+    def borrow():
+        nonlocal leases
+        leases += 1
+        return worker_retired.set if leases == 2 else lambda: None
+
+    monkeypatch.setattr(api, "close", track_close)
+    monkeypatch.setattr(intent, "collect_candidates", capture)
+    monkeypatch.setattr(native, "read_source", pause_freshness)
+    install_transport(monkeypatch, lambda request: reply(request, ["0"]))
+    scope = worker_lease_scope.set(borrow)
+    try:
+        task = asyncio.create_task(intent.intent_search(source.parent, "workspace request", 1))
+    finally:
+        worker_lease_scope.reset(scope)
+    try:
+        await asyncio.wait_for(entered_freshness.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(pins) == 1 and closes == []
+        assert not worker_retired.is_set()
+    finally:
+        release_worker.set()
+        if entered_freshness.is_set():
+            await asyncio.wait_for(worker_retired.wait(), 5)
+    await asyncio.wait_for(pin_closed.wait(), 5)
+    assert closes == pins
 
 
 def test_unicode_name_uses_utf16_range(tmp_path):

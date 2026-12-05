@@ -222,7 +222,8 @@ def collect_candidates(root: Path, query: str) -> CandidateSet:
         raise IntentSearchError(f"Intent workspace scan failed: {type(exc).__name__}") from exc
 
 
-def _decode_source(raw: bytes) -> str:
+def decode_source(raw: bytes) -> str:
+    """Decode Python source and normalize its physical line endings."""
     physical_lines = _PHYSICAL_BYTES_LINE.finditer(raw)
 
     def readline() -> bytes:
@@ -236,6 +237,23 @@ def _decode_source(raw: bytes) -> str:
     return raw.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
 
 
+type Declaration = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+def declaration_name_token(lines: list[str], declaration: Declaration) -> tuple[int, int, str]:
+    """Return the name token's zero-based line, character column and source spelling."""
+    # AST names are NFKC-normalized (e.g. 𝕘 becomes g); source tokens retain spelling.
+    source = "\n".join(lines[declaration.lineno - 1 : declaration.end_lineno])
+    saw_keyword = False
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.NAME:
+            if saw_keyword:
+                line, column = token.start
+                return declaration.lineno + line - 2, column, token.string
+            saw_keyword = token.string in {"def", "class"}
+    raise ValueError("Parsed declaration has no source name token")
+
+
 def _declared_candidates(source: native_source.Source, file: Path, text: str, tree: ast.AST) -> list[Candidate]:
     relative = "/".join(source.components)
     lines = text.split("\n")
@@ -246,18 +264,7 @@ def _declared_candidates(source: native_source.Source, file: Path, text: str, tr
     def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                # AST names are NFKC-normalized (e.g. 𝕘 becomes g); source tokens retain spelling.
-                declaration_source = "\n".join(lines[child.lineno - 1 : child.end_lineno])
-                declaration = False
-                for token in tokenize.generate_tokens(io.StringIO(declaration_source).readline):
-                    if token.type == tokenize.NAME and declaration:
-                        column, spelling = token.start[1], token.string
-                        name_line = child.lineno + token.start[0] - 2
-                        break
-                    if token.type == tokenize.NAME and token.string in {"def", "class"}:
-                        declaration = True
-                else:
-                    raise ValueError("Parsed declaration has no source name token")
+                name_line, column, spelling = declaration_name_token(lines, child)
                 line = lines[name_line]
                 char = len(line[:column].encode("utf-16-le")) // 2
                 if name_line == 0 and has_bom:
@@ -320,7 +327,7 @@ def _collect_workspace(workspace: native_source.Workspace, query: str, deadline:
         file = root.joinpath(*source.components)
         raw = source.raw
         try:
-            text = _decode_source(raw)
+            text = decode_source(raw)
             tree = ast.parse(text)
         except (UnicodeError, SyntaxError) as exc:
             failures.append(ScanFailure(file_path=str(file), phase="parse", error_type=type(exc).__name__))
