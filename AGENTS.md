@@ -63,7 +63,7 @@ The Standing Engineering Directives govern this chain, and repo documents are cl
 
 | Fact | Value |
 |---|---|
-| GitHub visibility | **PUBLIC** (`darylmcd/Jedi-Py-MCP`) |
+| GitHub visibility | **PUBLIC** (`sight-picture/Jedi-Py-MCP`) |
 | Registry publication | None — not on PyPI; consumed via user-scope `python-refactor` / `python-analysis` MCP entries |
 | Contract-care status (Directive #4) | **Public / contract-care**, per the operator decision recorded in `~/.claude/CLAUDE.md` on 2026-10-01 |
 | Breaking changes | Require an ADR in `docs/adr/` and a migration note in the changelog; respect semver and deprecation policy |

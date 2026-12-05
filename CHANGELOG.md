@@ -146,6 +146,6 @@ Category order used in each release: **Fixed** → **Changed — BREAKING** → 
 - **Added:** Wave-2 tool surface, hardening, integration coverage.
 - **Added:** P0/P1 backlog items — security, hardening, usability, performance (#13).
 
-[Unreleased]: https://github.com/darylmcd/Jedi-Py-MCP/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/darylmcd/Jedi-Py-MCP/releases/tag/v0.5.0
-[0.4.1]: https://github.com/darylmcd/Jedi-Py-MCP/releases/tag/v0.4.1
+[Unreleased]: https://github.com/sight-picture/Jedi-Py-MCP/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sight-picture/Jedi-Py-MCP/releases/tag/v0.5.0
+[0.4.1]: https://github.com/sight-picture/Jedi-Py-MCP/releases/tag/v0.4.1

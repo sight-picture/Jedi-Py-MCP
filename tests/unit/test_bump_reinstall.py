@@ -35,8 +35,8 @@ def _release_files(tmp_path: Path, version: str = "1.2.3") -> ReleaseFiles:
         f"## [{version}] - 2026-01-01\n\n"
         "### Added\n\n"
         "- **Added:** Initial release.\n\n"
-        f"[Unreleased]: https://github.com/darylmcd/Jedi-Py-MCP/compare/v{version}...HEAD\n"
-        f"[{version}]: https://github.com/darylmcd/Jedi-Py-MCP/releases/tag/v{version}\n",
+        f"[Unreleased]: https://github.com/sight-picture/Jedi-Py-MCP/compare/v{version}...HEAD\n"
+        f"[{version}]: https://github.com/sight-picture/Jedi-Py-MCP/releases/tag/v{version}\n",
         encoding="utf-8",
     )
     fragment_dir = tmp_path / "changelog.d"
@@ -89,7 +89,7 @@ def test_update_surfaces_and_assemble_changelog(tmp_path: Path) -> None:
     assert "## [Unreleased]\n\n## [1.2.4] - 2026-08-28" in changelog
     assert "### Fixed\n\n- **Fixed:** Corrected a regression." in changelog
     assert "compare/v1.2.4...HEAD" in changelog
-    assert "[1.2.4]: https://github.com/darylmcd/Jedi-Py-MCP/releases/tag/v1.2.4" in changelog
+    assert "[1.2.4]: https://github.com/sight-picture/Jedi-Py-MCP/releases/tag/v1.2.4" in changelog
     assert list(files.changelog_fragments.glob("*.md")) == []
 
 
@@ -100,7 +100,7 @@ def test_assemble_changelog_refuses_populated_unreleased_section(tmp_path: Path)
         "## [Unreleased]\n\n"
         "### Fixed\n\n- **Fixed:** Competing direct note.\n\n"
         "## [1.2.3] - 2026-01-01\n\n"
-        "[Unreleased]: https://github.com/darylmcd/Jedi-Py-MCP/compare/v1.2.3...HEAD\n",
+        "[Unreleased]: https://github.com/sight-picture/Jedi-Py-MCP/compare/v1.2.3...HEAD\n",
         encoding="utf-8",
     )
 

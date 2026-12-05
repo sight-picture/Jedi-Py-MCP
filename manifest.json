@@ -11,11 +11,11 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/darylmcd/Jedi-Py-MCP"
+		"url": "https://github.com/sight-picture/Jedi-Py-MCP"
 	},
-	"homepage": "https://github.com/darylmcd/Jedi-Py-MCP",
+	"homepage": "https://github.com/sight-picture/Jedi-Py-MCP",
 	"privacy_policies": [
-		"https://github.com/darylmcd/Jedi-Py-MCP/blob/main/PRIVACY.md"
+		"https://github.com/sight-picture/Jedi-Py-MCP/blob/main/PRIVACY.md"
 	],
 	"keywords": ["developer-tools", "code-analysis"],
 	"icon": "icon.png",

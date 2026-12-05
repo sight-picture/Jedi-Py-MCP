@@ -26,4 +26,4 @@ This server does not integrate with any third-party services, APIs, or remote en
 ## Contact
 
 If you have questions about this privacy policy, open an issue at:
-https://github.com/darylmcd/Jedi-Py-MCP/issues
+https://github.com/sight-picture/Jedi-Py-MCP/issues
