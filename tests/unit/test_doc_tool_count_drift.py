@@ -56,8 +56,7 @@ def test_no_server_wide_tool_count_drift() -> None:
     assert offenders == [], (
         "Server-wide tool counts duplicated outside reference.md — point at "
         "ai_docs/domains/python-refactor/reference.md instead of duplicating "
-        "the count:\n  "
-        + "\n  ".join(f"{rel}:{lineno}: {line}" for rel, lineno, line in offenders)
+        "the count:\n  " + "\n  ".join(f"{rel}:{lineno}: {line}" for rel, lineno, line in offenders)
     )
 
 
@@ -70,7 +69,8 @@ def test_no_server_wide_tool_count_drift() -> None:
 _LIVE_COUNT_RE = re.compile(r"\b(\d+)[ -](?:MCP )?(?:tools?|available)\b")
 
 # Directories of current-state docs whose server-wide counts must match reality.
-# ``plans/`` and ``reports/`` hold point-in-time snapshots; CHANGELOG.md narrates
+# ``plans/``, ``reports/`` and dated audit directories hold point-in-time snapshots;
+# undated audit guidance remains current-state and must still be checked. CHANGELOG.md narrates
 # historical per-release counts ("87 → 88 tools") — both are excluded.
 _POLICED_DOC_DIRS = ("ai_docs", "docs")
 _POLICED_ROOT_FILES = ("README.md", ".ai-doc-audit.md")
@@ -81,8 +81,15 @@ def _policed_doc_files() -> list[Path]:
     files: list[Path] = []
     for rel_dir in _POLICED_DOC_DIRS:
         for path in (REPO_ROOT / rel_dir).rglob("*.md"):
-            parts = set(path.relative_to(REPO_ROOT).parts)
+            relative = path.relative_to(REPO_ROOT)
+            parts = set(relative.parts)
             if parts & _EXCLUDED_PATH_SEGMENTS:
+                continue
+            if (
+                len(relative.parts) >= 4
+                and relative.parts[:2] == ("ai_docs", "audits")
+                and re.fullmatch(r"\d{8}-\d{4}", relative.parts[2])
+            ):
                 continue
             files.append(path)
     for name in _POLICED_ROOT_FILES:
@@ -90,6 +97,18 @@ def _policed_doc_files() -> list[Path]:
         if candidate.exists():
             files.append(candidate)
     return files
+
+
+def test_dated_audit_measurements_are_historical_but_undated_guidance_is_policed(tmp_path, monkeypatch) -> None:
+    """Keep captured measurements immutable while still guarding live audit instructions."""
+    historical = tmp_path / "ai_docs/audits/20260923-2310/measured.md"
+    current = tmp_path / "ai_docs/audits/current-guide.md"
+    normal = tmp_path / "docs/current.md"
+    for file in (historical, current, normal):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("108 tool descriptions", encoding="utf-8")
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    assert set(_policed_doc_files()) == {current, normal}
 
 
 def test_server_wide_counts_agree_with_complete_catalog() -> None:
@@ -237,8 +256,6 @@ def test_docs_tool_reference_returns_match_live_annotations() -> None:
         f"extra={sorted(documented.keys() - live.keys())}"
     )
     mismatches = {
-        name: {"documented": documented[name], "live": live[name]}
-        for name in live
-        if documented[name] != live[name]
+        name: {"documented": documented[name], "live": live[name]} for name in live if documented[name] != live[name]
     }
     assert mismatches == {}, f"Documented return contracts differ from live annotations: {mismatches}"

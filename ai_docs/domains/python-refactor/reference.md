@@ -1,5 +1,5 @@
 # Python Refactor Domain Reference
-<!-- purpose: Domain reference — 108-tool catalog, bounded profiles, workflows, key models for python-refactor-mcp. -->
+<!-- purpose: Domain reference — 109-tool catalog, bounded profiles, workflows, key models for python-refactor-mcp. -->
 
 Purpose: compact entry point for the Python refactor MCP domain.
 
@@ -16,15 +16,15 @@ Purpose: compact entry point for the Python refactor MCP domain.
 - `src/python_refactor_mcp/tools/` — tool orchestration modules
 - `src/python_refactor_mcp/util/` — LSP client, diff helpers, shared utilities
 
-## Tool Catalog (108 tools)
+## Tool Catalog (109 tools)
 
 The server advertises one bounded profile at startup. Set
 `PYTHON_REFACTOR_MCP_TOOL_PROFILE` before launch; unknown values fail closed.
 
 | Profile | Advertised count | Purpose |
 |---|---:|---|
-| `refactoring` (default) | 75 | Every mutating tool plus the inspection, preview, diagnostics, history, and recovery tools needed for safe changes |
-| `analysis` | 56 | Every read-only tool for navigation, diagnostics, search, metrics, security inspection, and status |
+| `refactoring` (default) | 76 | Every mutating tool plus the inspection, preview, diagnostics, history, and recovery tools needed for safe changes |
+| `analysis` | 57 | Every read-only tool for navigation, diagnostics, search, metrics, security inspection, and status |
 
 Each profile must remain below the reliability budget of 80. Their union is
 contract-tested against the complete catalog, so profile partitioning cannot
@@ -42,8 +42,8 @@ Tools are organized into these categories:
 ### Refactoring (42 tools)
 `rename_symbol`, `prepare_rename`, `extract_method`, `extract_class`, `extract_superclass`, `convert_to_dataclass`, `convert_to_pydantic`, `convert_to_typeddict`, `convert_function_to_method`, `convert_method_to_function`, `docstring_sync`, `fix_circular_imports`, `extract_variable`, `inline_variable`, `inline_method`, `inline_parameter`, `move_symbol`, `split_module`, `move_module`, `move_method`, `introduce_parameter`, `encapsulate_field`, `local_to_field`, `method_object`, `introduce_factory`, `module_to_package`, `generate_code`, `change_signature`, `argument_normalizer`, `argument_default_inliner`, `restructure`, `use_function`, `apply_code_action`, `organize_imports`, `format_code`, `apply_lint_fixes`, `apply_type_annotations`, `expand_star_imports`, `relatives_to_absolutes`, `froms_to_imports`, `handle_long_imports`, `fix_module_names`
 
-### Search (10 tools)
-`find_constructors`, `search_symbols`, `structural_search`, `structural_replace`, `dead_code_detection`, `unused_symbol_sweep`, `suggest_imports`, `autoimport_search`, `find_unused_imports`, `project_search`
+### Search (11 tools)
+`find_constructors`, `search_symbols`, `intent_search`, `structural_search`, `structural_replace`, `dead_code_detection`, `unused_symbol_sweep`, `suggest_imports`, `autoimport_search`, `find_unused_imports`, `project_search`
 
 ### Metrics & Architecture (10 tools)
 `code_metrics`, `get_type_coverage`, `get_coupling_metrics`, `get_module_dependencies`, `check_layer_violations`, `interface_conformance`, `extract_protocol`, `find_duplicated_code`, `find_errors_static`, `get_test_coverage_map`

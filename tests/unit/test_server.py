@@ -115,7 +115,7 @@ async def test_server_registers_expected_tool_surface() -> None:
     tools = await server.build_server().list_tools()
     names = {tool.name for tool in tools}
     assert DEFAULT_TOOL_PROFILE == "refactoring"
-    assert len(tools) == 75
+    assert len(tools) == 76
     assert len(tools) < MAX_TOOLS_PER_PROFILE
     assert {
         "convert_to_dataclass",
@@ -266,7 +266,7 @@ async def test_whole_file_rewriters_advertise_destructive_hint() -> None:
     refactoring = tool_names_for_profile("refactoring")
     assert refactoring >= _WHOLE_FILE_REWRITERS
     assert not _WHOLE_FILE_REWRITERS & analysis
-    assert (len(analysis), len(refactoring)) == (56, 75)
+    assert (len(analysis), len(refactoring)) == (57, 76)
 
 
 # The eleven tools whose delegates once lived in server.py behind a second record table.

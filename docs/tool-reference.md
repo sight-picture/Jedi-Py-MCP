@@ -1,6 +1,6 @@
 # Tool Reference
 
-Complete 108-tool catalog organized by category. A running server advertises
+Complete 109-tool catalog organized by category. A running server advertises
 the bounded `refactoring` or `analysis` profile; see `setup.md` for selection.
 
 Workspace selection: a tool that can be called without a file path (for
@@ -107,12 +107,13 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 | `handle_long_imports` | Break long import lines into shorter form. | `RefactorResult` |
 | `fix_module_names` | Fix incorrect module references across the workspace. | `RefactorResult` |
 
-## Search (10)
+## Search (11)
 
 | Tool | Purpose | Returns |
 |---|---|---|
 | `find_constructors` | Locate constructor call sites and report partial file/reference failures. | `ConstructorSearchResult` |
 | `search_symbols` | Search workspace symbols by name across semantic backends and report partial backend failures. `limit` defaults to 200 (`null` for all); check `truncated`. | `SymbolSearchResult` |
+| `intent_search` | Rank up to 24 fresh production-Python declaration candidates with a locally installed Ollama model. Returns bounded source facts and explicit model/fallback status; advisory retrieval, not complete references. | `IntentSearchResult` |
 | `structural_search` | Search Python code using LibCST matcher expressions. | `StructuralSearchResult` |
 | `structural_replace` | Rewrite LibCST matcher matches using `$name` capture templates. | `RefactorResult` |
 | `dead_code_detection` | Identify likely dead symbols and unused code. `limit` defaults to 200 (`null` for all); check `truncated`. | `PaginatedDeadCode` |

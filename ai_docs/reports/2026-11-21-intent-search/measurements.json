@@ -1,0 +1,375 @@
+{
+  "keyword_search": {
+    "macro_recall_at_5": 0.1,
+    "mrr_at_5": 0.02,
+    "successful_queries": 1
+  },
+  "lexical_ablation": {
+    "macro_recall_at_5": 0.4,
+    "mrr_at_5": 0.2583333333333333,
+    "successful_queries": 4
+  },
+  "intent_metrics": {
+    "macro_recall_at_5": 0.6,
+    "mrr_at_5": 0.525,
+    "successful_queries": 6
+  },
+  "latency_ms": {
+    "intent_median": 1206.5,
+    "intent_max": 2059,
+    "lexical_median": 347.5,
+    "keyword_four_calls_median": 788.5
+  },
+  "mean_json_bytes": {
+    "intent_payload": 3107.2,
+    "lexical_hits": 3628.5,
+    "keyword_capped_hits": 1208.7,
+    "keyword_full_wire": 76554.8,
+    "intent_wire": 7607.2
+  },
+  "source_revision": "ffa119d",
+  "queries_sha256": "bafc96f679434be0632517636da13a680f09e73092dfe5581177d25d597b53d7",
+  "model": {
+    "name": "qwen3.5:9b",
+    "model": "qwen3.5:9b",
+    "modified_at": "2026-11-21T15:14:24.8179871-06:00",
+    "size": 6550825550,
+    "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+    "details": {
+      "parent_model": "model.gguf",
+      "format": "gguf",
+      "family": "qwen35",
+      "families": [
+        "qwen35"
+      ],
+      "parameter_size": "9.0B",
+      "quantization_level": "Q4_K_M",
+      "context_length": 262144,
+      "embedding_length": 4096,
+      "runner": "llamacpp"
+    },
+    "capabilities": [
+      "completion",
+      "vision",
+      "tools",
+      "thinking"
+    ]
+  },
+  "ollama": {
+    "version": "0.40.16"
+  },
+  "model_residency": [
+    {
+      "name": "qwen3.5:9b",
+      "model": "qwen3.5:9b",
+      "size": 5862210928,
+      "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "qwen35",
+        "families": [
+          "qwen35"
+        ],
+        "parameter_size": "9.0B",
+        "quantization_level": "Q4_K_M"
+      },
+      "expires_at": "2026-11-21T16:43:50.2871246-06:00",
+      "size_vram": 5862210928,
+      "context_length": 8192,
+      "runner": "llamacpp"
+    }
+  ],
+  "gpu": "NVIDIA GeForce RTX 5070 Ti Laptop GPU, 12227 MiB, 7497 MiB\r\n",
+  "records": [
+    {
+      "id": "project-routing",
+      "query": "Locate the code that chooses which project a file belongs to.",
+      "gold": [
+        [
+          "workspace_registry.py",
+          "WorkspaceRegistry.resolve_workspace_root",
+          301
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        null
+      ],
+      "candidate_ranks": [
+        null
+      ],
+      "intent_ranks": [
+        null
+      ],
+      "intent_ms": 1770,
+      "lexical_ms": 405,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 3915
+    },
+    {
+      "id": "interpreter",
+      "query": "Locate how the active Python interpreter and virtual environment are discovered.",
+      "gold": [
+        [
+          "util/python_detect.py",
+          "detect_python",
+          19
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        4
+      ],
+      "candidate_ranks": [
+        4
+      ],
+      "intent_ranks": [
+        1
+      ],
+      "intent_ms": 698,
+      "lexical_ms": 343,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 2410
+    },
+    {
+      "id": "network-paths",
+      "query": "Find the guard that refuses network shares and device namespace file paths.",
+      "gold": [
+        [
+          "util/shared.py",
+          "require_local_path",
+          158
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        3
+      ],
+      "candidate_ranks": [
+        3
+      ],
+      "intent_ranks": [
+        1
+      ],
+      "intent_ms": 1292,
+      "lexical_ms": 356,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 2385
+    },
+    {
+      "id": "cancelled-workers",
+      "query": "Find how background work retains ownership if a caller cancels or times out.",
+      "gold": [
+        [
+          "backends/_threading.py",
+          "run_in_thread",
+          59
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        1
+      ],
+      "candidate_ranks": [
+        1
+      ],
+      "intent_ranks": [
+        4
+      ],
+      "intent_ms": 2059,
+      "lexical_ms": 345,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 3812
+    },
+    {
+      "id": "safe-errors",
+      "query": "Find the conversion of internal provider exceptions into safe client errors.",
+      "gold": [
+        [
+          "tool_runtime.py",
+          "_translate_backend_error",
+          383
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        null
+      ],
+      "candidate_ranks": [
+        null
+      ],
+      "intent_ranks": [
+        null
+      ],
+      "intent_ms": 905,
+      "lexical_ms": 383,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 2343
+    },
+    {
+      "id": "concurrent-file-write",
+      "query": "Find where a file update is refused if another writer changed the original bytes.",
+      "gold": [
+        [
+          "util/diff.py",
+          "write_atomic_if_unchanged",
+          303
+        ],
+        [
+          "util/diff.py",
+          "write_bytes_atomic_if_unchanged",
+          325
+        ]
+      ],
+      "keyword_ranks": [
+        null,
+        41
+      ],
+      "lexical_ranks": [
+        null,
+        null
+      ],
+      "candidate_ranks": [
+        21,
+        17
+      ],
+      "intent_ranks": [
+        2,
+        1
+      ],
+      "intent_ms": 1121,
+      "lexical_ms": 312,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 3891
+    },
+    {
+      "id": "related-tests",
+      "query": "Find how modified functions are mapped to the tests that exercise them.",
+      "gold": [
+        [
+          "tools/analysis/test_impact.py",
+          "test_impact_select",
+          32
+        ]
+      ],
+      "keyword_ranks": [
+        32
+      ],
+      "lexical_ranks": [
+        null
+      ],
+      "candidate_ranks": [
+        11
+      ],
+      "intent_ranks": [
+        1
+      ],
+      "intent_ms": 1594,
+      "lexical_ms": 328,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 2382
+    },
+    {
+      "id": "typing-freshness",
+      "query": "Find how generated typing files are compared with the current callable API.",
+      "gold": [
+        [
+          "tools/analysis/type_stubs.py",
+          "check_type_stub_freshness",
+          236
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        null
+      ],
+      "candidate_ranks": [
+        null
+      ],
+      "intent_ranks": [
+        null
+      ],
+      "intent_ms": 806,
+      "lexical_ms": 328,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 3648
+    },
+    {
+      "id": "nested-outline",
+      "query": "Find the code that puts flattened nested definitions back under their parent scope.",
+      "gold": [
+        [
+          "tools/navigation/outline.py",
+          "_renest_flattened_symbols",
+          40
+        ]
+      ],
+      "keyword_ranks": [
+        5
+      ],
+      "lexical_ranks": [
+        1
+      ],
+      "candidate_ranks": [
+        1
+      ],
+      "intent_ranks": [
+        1
+      ],
+      "intent_ms": 723,
+      "lexical_ms": 408,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 2359
+    },
+    {
+      "id": "merged-symbols",
+      "query": "Find where two analysis providers merge and deduplicate name lookup results.",
+      "gold": [
+        [
+          "tools/search/symbols.py",
+          "search_symbols",
+          24
+        ]
+      ],
+      "keyword_ranks": [
+        null
+      ],
+      "lexical_ranks": [
+        null
+      ],
+      "candidate_ranks": [
+        null
+      ],
+      "intent_ranks": [
+        null
+      ],
+      "intent_ms": 1767,
+      "lexical_ms": 350,
+      "model_status": "ranked",
+      "scan_failures": [],
+      "intent_payload_bytes": 3927
+    }
+  ]
+}

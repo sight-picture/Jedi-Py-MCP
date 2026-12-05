@@ -37,6 +37,37 @@ uv sync --locked --all-extras
 
 The `pyright` dependency (declared in `pyproject.toml`) installs the `pyright-langserver` executable used by the server.
 
+## Experimental intent search
+
+The `intent_search` tool is part of Jedi and available in both profiles. It scans
+Python declarations and asks a separate, locally running Ollama process to rank
+up to 24 candidates. Ollama and model weights are optional; other tools work
+without them. This prototype does not install or start Ollama automatically.
+
+Use the already installed `qwen3.5:9b`, or select another installed local model
+with `PYTHON_REFACTOR_MCP_INTENT_MODEL` in the MCP server's environment. The
+default endpoint is `http://127.0.0.1:11434`; `PYTHON_REFACTOR_MCP_OLLAMA_URL` may
+select another loopback HTTP origin. Remote origins and cloud-model entries
+are refused before source excerpts are sent.
+
+Call `intent_search` with a natural-language `query`, the absolute workspace
+`root_path`, and an optional `limit` from 1 to 10 (default 5). Check `model_status`:
+`ranked` means inference succeeded; `unavailable` or `invalid_response` means
+the result uses lexical ordering. `not_needed` means no candidates were found;
+`source_changed` means the selected files changed and results were discarded.
+Inspect `scan_failures` for files the scan could not parse or read.
+
+Results contain source locations, hashes and excerpts, rather than generated
+code. Test directories (`test/`, `tests/`), `conftest.py`, dependency and build
+directories are excluded; a module named `test_impact.py` outside a test
+directory remains eligible. Files larger than 1 MiB are reported as skipped.
+Retrieval is advisory: the model cannot recover declarations outside the
+lexical candidate pool. Use semantic reference tools before editing.
+
+Body excerpts are selected for query relevance; `excerpt_start_line` is zero-based.
+`declaration_excerpt` retains the beginning of the declaration separately. Symbol
+ranges continue to identify the declaration name, rather than the body excerpt.
+
 ## Executable Build
 
 Build a Windows executable with PyInstaller:

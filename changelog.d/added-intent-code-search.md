@@ -1,0 +1,1 @@
+- **Added:** Read-only `intent_search` in both profiles: fresh production-Python declarations ranked through a loopback-only Ollama model, bounded source output and explicit fallback/source-change status.

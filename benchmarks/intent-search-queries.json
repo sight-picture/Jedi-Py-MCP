@@ -1,0 +1,16 @@
+{
+  "source_revision": "ffa119d",
+  "protocol": "Fixed before inference; production declarations only. Keywords come from each question, not from gold symbol names.",
+  "queries": [
+    {"id":"project-routing","query":"Locate the code that chooses which project a file belongs to.","keywords":["project","file"],"gold":[["workspace_registry.py","WorkspaceRegistry.resolve_workspace_root"]]},
+    {"id":"interpreter","query":"Locate how the active Python interpreter and virtual environment are discovered.","keywords":["interpreter","environment"],"gold":[["util/python_detect.py","detect_python"]]},
+    {"id":"network-paths","query":"Find the guard that refuses network shares and device namespace file paths.","keywords":["network","paths"],"gold":[["util/shared.py","require_local_path"]]},
+    {"id":"cancelled-workers","query":"Find how background work retains ownership if a caller cancels or times out.","keywords":["background","cancel"],"gold":[["backends/_threading.py","run_in_thread"]]},
+    {"id":"safe-errors","query":"Find the conversion of internal provider exceptions into safe client errors.","keywords":["exceptions","errors"],"gold":[["tool_runtime.py","_translate_backend_error"]]},
+    {"id":"concurrent-file-write","query":"Find where a file update is refused if another writer changed the original bytes.","keywords":["update","bytes"],"gold":[["util/diff.py","write_atomic_if_unchanged"],["util/diff.py","write_bytes_atomic_if_unchanged"]]},
+    {"id":"related-tests","query":"Find how modified functions are mapped to the tests that exercise them.","keywords":["tests","functions"],"gold":[["tools/analysis/test_impact.py","test_impact_select"]]},
+    {"id":"typing-freshness","query":"Find how generated typing files are compared with the current callable API.","keywords":["typing","callable"],"gold":[["tools/analysis/type_stubs.py","check_type_stub_freshness"]]},
+    {"id":"nested-outline","query":"Find the code that puts flattened nested definitions back under their parent scope.","keywords":["nested","scope"],"gold":[["tools/navigation/outline.py","_renest_flattened_symbols"]]},
+    {"id":"merged-symbols","query":"Find where two analysis providers merge and deduplicate name lookup results.","keywords":["merge","name"],"gold":[["tools/search/symbols.py","search_symbols"]]}
+  ]
+}
