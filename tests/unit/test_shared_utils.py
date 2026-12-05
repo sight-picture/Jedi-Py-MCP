@@ -131,7 +131,7 @@ class TestPythonFiles:
         (tmp_path / "b.py").write_text("# b")
         (tmp_path / "c.txt").write_text("not python")
         result = python_files(tmp_path)
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert "a.py" in names
         assert "b.py" in names
         assert "c.txt" not in names
@@ -142,7 +142,7 @@ class TestPythonFiles:
         (venv_dir / "module.py").write_text("# venv")
         (tmp_path / "real.py").write_text("# real")
         result = python_files(tmp_path)
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert "real.py" in names
         assert "module.py" not in names
 
@@ -152,7 +152,7 @@ class TestPythonFiles:
         (cache_dir / "cached.py").write_text("# cache")
         (tmp_path / "main.py").write_text("# main")
         result = python_files(tmp_path)
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert "main.py" in names
         assert "cached.py" not in names
 
@@ -162,7 +162,7 @@ class TestPythonFiles:
         (git_dir / "pre-commit.py").write_text("# hook")
         (tmp_path / "src.py").write_text("# src")
         result = python_files(tmp_path)
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert "src.py" in names
         assert "pre-commit.py" not in names
 
@@ -172,7 +172,7 @@ class TestPythonFiles:
         (custom_dir / "lib.py").write_text("# vendored")
         (tmp_path / "app.py").write_text("# app")
         result = python_files(tmp_path, exclude_dirs={"vendor"})
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert "app.py" in names
         assert "lib.py" not in names
 
@@ -181,7 +181,7 @@ class TestPythonFiles:
         (tmp_path / "a.py").write_text("")
         (tmp_path / "m.py").write_text("")
         result = python_files(tmp_path)
-        names = [p.name for p in result]
+        names = [p.name for p in result.files]
         assert names == sorted(names)
 
 

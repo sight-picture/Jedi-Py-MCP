@@ -80,8 +80,8 @@ async def get_diagnostics(
     """Get diagnostics for one file, a batch of files, or (neither given) every Python file of the workspace.
 
     The workspace form needs ``config`` (its root is the scan scope) and raises
-    :class:`PyrightError` when any file's diagnostics cannot be read: a partial list would
-    read as clean. ``get_workspace_diagnostics`` is the tolerant alternative.
+    :class:`PyrightError` when directory enumeration or file diagnostics fail: a partial
+    list would read as clean. ``get_workspace_diagnostics`` is the tolerant alternative.
     """
     if file_path is not None and file_paths is not None:
         raise ToolInputError("file_path and file_paths are mutually exclusive (parameters: file_path, file_paths)")
@@ -105,7 +105,9 @@ async def get_diagnostics(
     else:
         if config is None:
             raise ValueError("config is required to scan the workspace when no file is given")
-        target_files = python_files(config.workspace_root)
+        if limit is not None and limit < 1:
+            raise ToolInputError("limit must be greater than or equal to 1")
+        target_files = python_files(config.workspace_root).require_complete(PyrightError)
         diagnostics, failures = await _collect_diagnostics(pyright, target_files, close_opened=True)
         if failures:
             named = ", ".join(
@@ -154,12 +156,15 @@ async def get_workspace_diagnostics(
     effective_root = Path(directory).resolve() if directory else config.workspace_root
     suppress_set = set(suppress_codes) if suppress_codes else None
 
-    target_files: list[Path] = (
-        [Path(p).resolve() for p in file_paths] if file_paths is not None
-        else python_files(effective_root)
-    )
+    enumeration_failures: list[ScanFailure] = []
+    if file_paths is not None:
+        target_files = [Path(p).resolve() for p in file_paths]
+    else:
+        scan = python_files(effective_root)
+        target_files = scan.files
+        enumeration_failures = scan.failures
 
-    diagnostics, scan_failures = await _collect_diagnostics(
+    diagnostics, diagnostic_failures = await _collect_diagnostics(
         pyright, target_files, close_opened=False
     )
     if suppress_set is not None:
@@ -204,5 +209,5 @@ async def get_workspace_diagnostics(
         total_count=total_count,
         offset=offset,
         truncated=truncated,
-        scan_failures=scan_failures,
+        scan_failures=[*enumeration_failures, *diagnostic_failures],
     )

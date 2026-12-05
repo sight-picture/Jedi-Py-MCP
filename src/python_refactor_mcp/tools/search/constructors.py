@@ -15,13 +15,13 @@ from python_refactor_mcp.models import (
     Range,
     ScanFailure,
 )
+from python_refactor_mcp.util.file_filter import python_files
 from python_refactor_mcp.util.scan import ParsedPythonFile, parse_python_file
 
 from ._helpers import (
     PyrightSearchBackend,
     apply_limit_items,
     name_position,
-    python_files,
     range_sort_key,
 )
 
@@ -106,7 +106,13 @@ async def find_constructors(
     limit: int | None = None,
 ) -> ConstructorSearchResult:
     """Find constructor call sites for a class across workspace files."""
-    candidate_files = [Path(file_path).resolve()] if file_path is not None else python_files(config.workspace_root)
+    enumeration_failures: list[ScanFailure] = []
+    if file_path is not None:
+        candidate_files = [Path(file_path).resolve()]
+    else:
+        scan = python_files(config.workspace_root)
+        candidate_files = scan.files
+        enumeration_failures = scan.failures
     scan_failures: dict[str, ScanFailure] = {}
     parsed_files = _parse_files(candidate_files, scan_failures)
 
@@ -116,7 +122,7 @@ async def find_constructors(
             items=[],
             total_count=0,
             files_scanned=len(parsed_files),
-            scan_failures=list(scan_failures.values()),
+            scan_failures=[*enumeration_failures, *scan_failures.values()],
         )
 
     references: list[Location] = []
@@ -222,5 +228,5 @@ async def find_constructors(
         total_count=len(sorted_items),
         truncated=len(items) < len(sorted_items),
         files_scanned=len(parsed_files),
-        scan_failures=list(scan_failures.values()),
+        scan_failures=[*enumeration_failures, *scan_failures.values()],
     )

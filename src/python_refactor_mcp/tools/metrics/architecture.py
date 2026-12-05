@@ -25,6 +25,7 @@ from python_refactor_mcp.tools.metrics.dependencies import (
     source_package_parts,
     workspace_import_roots,
 )
+from python_refactor_mcp.util.file_filter import python_files
 from python_refactor_mcp.util.scan import parse_python_file
 
 
@@ -121,8 +122,11 @@ async def check_layer_violations(
     if file_paths:
         paths = [Path(fp) for fp in file_paths]
     else:
-        from python_refactor_mcp.util.file_filter import python_files  # noqa: PLC0415
-        paths = python_files(workspace_root)
+        scan = python_files(workspace_root)
+        paths = scan.files
+        scan_failures.extend(scan.failures)
+
+    files_scanned = 0
 
     for fp in paths:
         parsed, failure = parse_python_file(fp)
@@ -131,6 +135,7 @@ async def check_layer_violations(
                 scan_failures.append(failure)
             continue
 
+        files_scanned += 1
         source_str = str(parsed.path)
         module_parts = source_module_parts(parsed.path, import_roots)
         source_dotted = ".".join(module_parts) if module_parts else None
@@ -182,7 +187,7 @@ async def check_layer_violations(
 
     return LayerViolationResult(
         items=violations,
-        files_scanned=len(paths) - len(scan_failures),
+        files_scanned=files_scanned,
         scan_failures=scan_failures,
         unmatched_layer_patterns=[pattern for pattern in layer_index if pattern not in matched_patterns],
     )
