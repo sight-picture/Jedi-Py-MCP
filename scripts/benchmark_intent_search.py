@@ -77,10 +77,21 @@ def resolve_gold(workspace: Path, suffix: str, name: str) -> int:
     return definitions[0]
 
 
+def _require_windows() -> None:
+    # On Windows the retriever must still be imported from the requested source snapshot.
+    if sys.platform != "win32":
+        from python_refactor_mcp.tools.search.intent import require_intent_search_support
+
+        require_intent_search_support()
+
+
 async def benchmark(workspace: Path, out: Path, cases_file: Path, server_source: Path) -> None:
+    _require_windows()
     # Both the ablation and child MCP must import the frozen implementation under test.
     sys.path.insert(0, str(server_source))
-    from python_refactor_mcp.tools.search.intent import collect_candidates
+    from python_refactor_mcp.tools.search.intent import collect_candidates, require_intent_search_support
+
+    require_intent_search_support()
 
     expected_source = (server_source / "python_refactor_mcp/tools/search/intent.py").resolve()
     if Path(collect_candidates.__code__.co_filename).resolve() != expected_source:
@@ -149,8 +160,12 @@ async def benchmark(workspace: Path, out: Path, cases_file: Path, server_source:
             baseline = list(merged.values())
             lexical_start = time.perf_counter()
             snapshot = collect_candidates(workspace, case["query"])
-            lexical_elapsed_ms = round((time.perf_counter() - lexical_start) * 1000)
-            lexical = [c.hit.model_dump(mode="json") for c in snapshot.candidates[:5]]
+            try:
+                lexical_elapsed_ms = round((time.perf_counter() - lexical_start) * 1000)
+                candidate_pool = [c.hit.model_dump(mode="json") for c in snapshot.candidates]
+            finally:
+                del snapshot
+            lexical = candidate_pool[:5]
             row["keyword_search"] = {
                 "calls": calls,
                 "hits": baseline,
@@ -162,9 +177,7 @@ async def benchmark(workspace: Path, out: Path, cases_file: Path, server_source:
                 "elapsed_ms": lexical_elapsed_ms,
                 "hits": lexical,
                 "payload_bytes": size(lexical),
-                "candidate_pool_recall": metrics(
-                    [c.hit.model_dump(mode="json") for c in snapshot.candidates], case["gold"]
-                )["gold_ranks"],
+                "candidate_pool_recall": metrics(candidate_pool, case["gold"])["gold_ranks"],
                 **metrics(lexical, case["gold"]),
             }
             response = await call("intent_search", case["query"], limit=5)
@@ -189,6 +202,7 @@ async def benchmark(workspace: Path, out: Path, cases_file: Path, server_source:
 
 
 if __name__ == "__main__":
+    _require_windows()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)

@@ -113,7 +113,7 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 |---|---|---|
 | `find_constructors` | Locate constructor call sites and report partial file/reference failures. | `ConstructorSearchResult` |
 | `search_symbols` | Search workspace symbols by name across semantic backends and report partial backend failures. `limit` defaults to 200 (`null` for all); check `truncated`. | `SymbolSearchResult` |
-| `intent_search` | Rank up to 24 fresh production-Python declaration candidates with a locally installed Ollama model. Returns bounded source facts and explicit model/fallback status; advisory retrieval, not complete references. | `IntentSearchResult` |
+| `intent_search` | Find fresh production-Python declarations on Windows with a local NTFS or ReFS workspace. Optionally rank up to 24 candidates with local Ollama. Returns bounded source facts and explicit model status. | `IntentSearchResult` |
 | `structural_search` | Search Python code using LibCST matcher expressions. | `StructuralSearchResult` |
 | `structural_replace` | Rewrite LibCST matcher matches using `$name` capture templates. | `RefactorResult` |
 | `dead_code_detection` | Identify likely dead symbols and unused code. `limit` defaults to 200 (`null` for all); check `truncated`. | `PaginatedDeadCode` |

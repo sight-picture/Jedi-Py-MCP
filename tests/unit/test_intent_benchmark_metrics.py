@@ -1,7 +1,11 @@
 """Guard the pilot against optimistic or mismatched retrieval scores."""
 
+from types import SimpleNamespace
+
 import pytest
 
+from python_refactor_mcp.tools.search import intent
+from scripts import benchmark_intent_search
 from scripts.benchmark_intent_search import metrics, resolve_gold
 
 
@@ -31,3 +35,14 @@ def test_gold_labels_validate_the_owning_class_not_only_the_method_name(tmp_path
     assert resolve_gold(tmp_path, "owner.py", "Owner.target") == 1
     with pytest.raises(ValueError, match="Expected one declaration"):
         resolve_gold(tmp_path, "owner.py", "Another.target")
+
+
+async def test_benchmark_unsupported_platform_exits_before_filesystem_contact(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("unsupported benchmark contacted its inputs or output")
+
+    paths = SimpleNamespace(**dict.fromkeys(["mkdir", "read_text", "resolve", "__truediv__"], forbidden))
+    monkeypatch.setattr(benchmark_intent_search, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(intent, "supports_intent_search", lambda: False)
+    with pytest.raises(intent.IntentSearchUnsupportedError):
+        await benchmark_intent_search.benchmark(paths, paths, paths, paths)

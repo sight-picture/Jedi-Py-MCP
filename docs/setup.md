@@ -39,28 +39,34 @@ The `pyright` dependency (declared in `pyproject.toml`) installs the `pyright-la
 
 ## Experimental intent search
 
-The `intent_search` tool is part of Jedi and available in both profiles. It scans
-Python declarations and asks a separate, locally running Ollama process to rank
-up to 24 candidates. Ollama and model weights are optional; other tools work
-without them. This prototype does not install or start Ollama automatically.
+Both tool profiles advertise `intent_search`. It runs on Windows with ordinary
+local NTFS or ReFS workspaces. Other hosts return `INTENT_SEARCH_UNSUPPORTED`.
+The tool scans Python declarations and can ask a separate, locally running
+Ollama process to rank up to 24 candidates. Installing and starting Ollama is
+optional. Search can use lexical ordering without it.
 
 Use the already installed `qwen3.5:9b`, or select another installed local model
 with `PYTHON_REFACTOR_MCP_INTENT_MODEL` in the MCP server's environment. The
 default endpoint is `http://127.0.0.1:11434`; `PYTHON_REFACTOR_MCP_OLLAMA_URL` may
-select another loopback HTTP origin. Remote origins and cloud-model entries
-are refused before source excerpts are sent.
+select another loopback HTTP origin. The alias `localhost` connects to
+`127.0.0.1`. For an IPv6-only listener, specify `http://[::1]:11434` or its
+configured port. The tool checks the local model inventory for a matching
+non-cloud entry before sending excerpts.
 
 Call `intent_search` with a natural-language `query`, the absolute workspace
 `root_path`, and an optional `limit` from 1 to 10 (default 5). Check `model_status`:
 `ranked` means inference succeeded; `unavailable` or `invalid_response` means
 the result uses lexical ordering. `not_needed` means no candidates were found;
-`source_changed` means the selected files changed and results were discarded.
-Inspect `scan_failures` for files the scan could not parse or read.
+`source_changed` means that the selected source bytes or identity could no
+longer be verified, so the tool cleared the results. Inspect `scan_failures`
+for skipped directories and files.
 
 Results contain source locations, hashes and excerpts, rather than generated
 code. Test directories (`test/`, `tests/`), `conftest.py`, dependency and build
 directories are excluded; a module named `test_impact.py` outside a test
-directory remains eligible. Files larger than 1 MiB are reported as skipped.
+directory remains eligible. The scan rejects reparse points, files with multiple
+hard links, and files larger than 1 MiB. It independently verifies the selected
+workspace and file identities and source hashes after ranking.
 Retrieval is advisory: the model cannot recover declarations outside the
 lexical candidate pool. Use semantic reference tools before editing.
 

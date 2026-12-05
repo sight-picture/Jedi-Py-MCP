@@ -10,14 +10,15 @@ import json
 import math
 import os
 import re
+import sys
 import time
 import tokenize
 from collections import Counter
 from dataclasses import dataclass
+from functools import partial
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,13 +26,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from python_refactor_mcp.backends._threading import run_in_thread
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Position, Range, ScanFailure, SymbolInfo
-from python_refactor_mcp.util.file_filter import python_files
+from python_refactor_mcp.tools.search import _intent_source_windows as native_source
 
 DEFAULT_MODEL = "qwen3.5:9b"
 CANDIDATE_LIMIT = 24
 INTERFACE_WEIGHT = 2.0
 DUPLICATE_INTERFACE_LIMIT = 3
 MAX_FILE_BYTES = 1_048_576
+_SCAN_TIMEOUT = 30
+_FRESHNESS_TIMEOUT = 10
+_HTTP_ORIGIN = re.compile(r"http://(?:[a-z0-9.]+|\[[0-9a-f:.]+\])(?::[0-9]+)?/?", re.IGNORECASE | re.ASCII)
 type ModelStatus = Literal["ranked", "not_needed", "unavailable", "invalid_response", "source_changed"]
 
 
@@ -40,6 +44,22 @@ class IntentSearchError(BackendError):
 
     code = "INTENT_SEARCH"
     caller_summary = "Intent search could not scan the workspace; inspect server diagnostics."
+
+
+class IntentSearchUnsupportedError(BackendError):
+    """The native source boundary is unavailable on this host."""
+
+    code = "INTENT_SEARCH_UNSUPPORTED"
+    caller_summary = "Intent search requires Windows with a local NTFS or ReFS workspace."
+
+
+def supports_intent_search() -> bool:
+    return sys.platform == "win32"
+
+
+def require_intent_search_support() -> None:
+    if not supports_intent_search():
+        raise IntentSearchUnsupportedError("Windows source access is unavailable")
 
 
 class IntentHit(BaseModel):
@@ -82,6 +102,8 @@ class Candidate:
     source_lines: list[str]
     source_start: int
     source_end: int
+    components: tuple[str, ...]
+    identity: native_source.SourceIdentity
     score: float = 0
 
 
@@ -91,6 +113,14 @@ class CandidateSet:
     indexed_symbols: int
     scanned_files: int
     failures: list[ScanFailure]
+    root_pin: native_source.RootPin | None
+
+    def take_root_pin(self) -> native_source.RootPin:
+        """Move the pin to the awaiter after the worker returns its result."""
+        pin = self.root_pin
+        assert pin is not None
+        self.root_pin = None
+        return pin
 
 
 _STOP = frozenset(
@@ -181,101 +211,108 @@ def _source_excerpt(lines: list[str], start: int, end: int, query: set[str]) -> 
 
 
 def collect_candidates(root: Path, query: str) -> CandidateSet:
-    """Scan current production Python declarations; never read a file link outside root."""
-    root = root.resolve(strict=True)
+    """Scan production Python declarations through a verified workspace binding."""
+    require_intent_search_support()
+    deadline = time.monotonic() + _SCAN_TIMEOUT
+    try:
+        with native_source.bind_workspace(root, deadline=deadline, pin=True) as workspace:
+            return _collect_workspace(workspace, query, deadline)
+    except OSError as exc:
+        raise IntentSearchError(f"Intent workspace scan failed: {type(exc).__name__}") from exc
+
+
+def _declared_candidates(source: native_source.Source, file: Path, text: str, tree: ast.AST) -> list[Candidate]:
+    relative = "/".join(source.components)
+    lines = text.splitlines()
+    digest = hashlib.sha256(source.raw).hexdigest()
+    has_bom = source.raw.startswith(b"\xef\xbb\xbf")
+    candidates: list[Candidate] = []
+
+    def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                # AST names are NFKC-normalized (e.g. 𝕘 becomes g); source tokens retain spelling.
+                declaration_source = "\n".join(lines[child.lineno - 1 : child.end_lineno])
+                declaration = False
+                for token in tokenize.generate_tokens(io.StringIO(declaration_source).readline):
+                    if token.type == tokenize.NAME and declaration:
+                        column, spelling = token.start[1], token.string
+                        name_line = child.lineno + token.start[0] - 2
+                        break
+                    if token.type == tokenize.NAME and token.string in {"def", "class"}:
+                        declaration = True
+                else:
+                    raise ValueError("Parsed declaration has no source name token")
+                line = lines[name_line]
+                char = len(line[:column].encode("utf-16-le")) // 2
+                if name_line == 0 and has_bom:
+                    char += 1
+                width = len(spelling.encode("utf-16-le")) // 2
+                doc = ast.get_docstring(child) or ""
+                signature = lines[child.lineno - 1].strip()
+                snippet = "\n".join(lines[child.lineno - 1 : child.end_lineno])[:360]
+                body = "\n".join(lines[child.lineno - 1 : child.end_lineno])[:16000]
+                # Classes contribute their own API/doc, not duplicated bodies of every method.
+                evidence = doc if isinstance(child, ast.ClassDef) else body
+                terms = Counter(_terms(evidence))
+                terms.update(_terms(signature + " " + ".".join((*parents, child.name))) * 3)
+                terms.update(_terms(relative))
+                candidates.append(
+                    Candidate(
+                        IntentHit(
+                            symbol=SymbolInfo(
+                                name=child.name,
+                                kind="class" if isinstance(child, ast.ClassDef) else "function",
+                                file_path=str(file),
+                                container=".".join(parents) or None,
+                                range=Range(
+                                    start=Position(line=name_line, character=char),
+                                    end=Position(line=name_line, character=char + width),
+                                ),
+                            ),
+                            source_sha256=digest,
+                            excerpt=snippet,
+                            excerpt_start_line=child.lineno - 1,
+                            declaration_excerpt="\n".join(lines[child.lineno - 1 : child.end_lineno])[:240],
+                        ),
+                        terms,
+                        relative,
+                        Counter(_terms(signature + " " + ".".join((*parents, child.name)) + " " + doc)),
+                        lines,
+                        child.lineno - 1,
+                        child.end_lineno or child.lineno,
+                        source.components,
+                        source.identity,
+                    )
+                )
+                visit(child, (*parents, child.name))
+            else:
+                visit(child, parents)
+
+    visit(tree, ())
+    return candidates
+
+
+def _collect_workspace(workspace: native_source.Workspace, query: str, deadline: float) -> CandidateSet:
+    root = workspace.root
+    pin = workspace.pin
+    assert pin is not None
     candidates: list[Candidate] = []
     failures: list[ScanFailure] = []
     scanned = 0
     query_terms = set(_terms(query))
-    for file in python_files(root).files:
-        if not file.resolve().is_relative_to(root):
-            failures.append(ScanFailure(file_path=str(file), phase="resolve", error_type="WorkspaceBoundary"))
-            continue
-        # A production module can legitimately be named test_impact.py. Exclude
-        # explicit test directories, not declarations guessed from a filename.
-        relative = file.relative_to(root)
-        if file.name == "conftest.py" or any(
-            os.path.normcase(part) in {"test", "tests"} for part in relative.parts[:-1]
-        ):
-            continue
+    for source in native_source.walk_sources(workspace, MAX_FILE_BYTES, deadline, failures):
+        file = root.joinpath(*source.components)
+        raw = source.raw
         try:
-            with file.open("rb") as stream:
-                raw = stream.read(MAX_FILE_BYTES + 1)
-            if len(raw) > MAX_FILE_BYTES:
-                failures.append(ScanFailure(file_path=str(file), phase="read", error_type="FileTooLarge"))
-                continue
             encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
             text = raw.decode(encoding)
             tree = ast.parse(text)
-        except (OSError, UnicodeError, SyntaxError) as exc:
+        except (UnicodeError, SyntaxError) as exc:
             failures.append(ScanFailure(file_path=str(file), phase="parse", error_type=type(exc).__name__))
             continue
         scanned += 1
-        lines = text.splitlines()
-        digest = hashlib.sha256(raw).hexdigest()
-
-        def visit(
-            node: ast.AST, parents: tuple[str, ...], lines: list[str], file: Path, digest: str, has_bom: bool
-        ) -> None:
-            for child in ast.iter_child_nodes(node):
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    # AST names are NFKC-normalized (e.g. 𝕘 becomes g); source tokens retain spelling.
-                    declaration_source = "\n".join(lines[child.lineno - 1 : child.end_lineno])
-                    declaration = False
-                    for token in tokenize.generate_tokens(io.StringIO(declaration_source).readline):
-                        if token.type == tokenize.NAME and declaration:
-                            column, spelling = token.start[1], token.string
-                            name_line = child.lineno + token.start[0] - 2
-                            break
-                        if token.type == tokenize.NAME and token.string in {"def", "class"}:
-                            declaration = True
-                    else:
-                        raise ValueError("Parsed declaration has no source name token")
-                    line = lines[name_line]
-                    char = len(line[:column].encode("utf-16-le")) // 2
-                    if name_line == 0 and has_bom:
-                        char += 1
-                    width = len(spelling.encode("utf-16-le")) // 2
-                    doc = ast.get_docstring(child) or ""
-                    signature = lines[child.lineno - 1].strip()
-                    snippet = "\n".join(lines[child.lineno - 1 : child.end_lineno])[:360]
-                    body = "\n".join(lines[child.lineno - 1 : child.end_lineno])[:16000]
-                    # Classes contribute their own API/doc, not duplicated bodies of every method.
-                    evidence = doc if isinstance(child, ast.ClassDef) else body
-                    terms = Counter(_terms(evidence))
-                    terms.update(_terms(signature + " " + ".".join((*parents, child.name))) * 3)
-                    terms.update(_terms(file.relative_to(root).as_posix()))
-                    candidates.append(
-                        Candidate(
-                            IntentHit(
-                                symbol=SymbolInfo(
-                                    name=child.name,
-                                    kind="class" if isinstance(child, ast.ClassDef) else "function",
-                                    file_path=str(file),
-                                    container=".".join(parents) or None,
-                                    range=Range(
-                                        start=Position(line=name_line, character=char),
-                                        end=Position(line=name_line, character=char + width),
-                                    ),
-                                ),
-                                source_sha256=digest,
-                                excerpt=snippet,
-                                excerpt_start_line=child.lineno - 1,
-                                declaration_excerpt="\n".join(lines[child.lineno - 1 : child.end_lineno])[:240],
-                            ),
-                            terms,
-                            file.relative_to(root).as_posix(),
-                            Counter(_terms(signature + " " + ".".join((*parents, child.name)) + " " + doc)),
-                            lines,
-                            child.lineno - 1,
-                            child.end_lineno or child.lineno,
-                        )
-                    )
-                    visit(child, (*parents, child.name), lines, file, digest, has_bom)
-                else:
-                    visit(child, parents, lines, file, digest, has_bom)
-
-        visit(tree, (), lines, file, digest, raw.startswith(b"\xef\xbb\xbf"))
+        candidates.extend(_declared_candidates(source, file, text, tree))
     body_scores = _bm25([c.terms for c in candidates], query_terms)
     interface_scores = _bm25([c.interface_terms for c in candidates], query_terms)
     for candidate, body_score, interface_score in zip(candidates, body_scores, interface_scores, strict=True):
@@ -308,31 +345,30 @@ def collect_candidates(root: Path, query: str) -> CandidateSet:
         candidate.hit.excerpt, candidate.hit.excerpt_start_line = _source_excerpt(
             candidate.source_lines, candidate.source_start, candidate.source_end, query_terms
         )
-    return CandidateSet(selected, len(candidates), scanned, failures)
+    failures.sort(key=lambda failure: (failure.file_path, failure.phase, failure.error_type))
+    return CandidateSet(selected, len(candidates), scanned, failures, pin)
 
 
-def local_endpoint() -> str:
+def local_endpoint() -> httpx2.URL:
     """Configuration may select a loopback HTTP service, never a remote code recipient."""
     url = os.environ.get("PYTHON_REFACTOR_MCP_OLLAMA_URL", "http://127.0.0.1:11434")
     try:
-        parsed = urlsplit(url)
-        loopback = parsed.hostname == "localhost" or ip_address(parsed.hostname or "").is_loopback
-        _ = parsed.port
-    except ValueError:
+        parsed = httpx2.URL(url)
+        if (
+            # Also reject syntax the parser can erase, such as an empty userinfo or port delimiter.
+            _HTTP_ORIGIN.fullmatch(url) is None
+            or parsed.scheme != "http"
+            or parsed.userinfo
+            or parsed.query
+            or parsed.fragment
+            or parsed.path != "/"
+            or (parsed.port is not None and not 1 <= parsed.port <= 65535)
+            or not (parsed.host == "localhost" or ip_address(parsed.host).is_loopback)
+        ):
+            raise ValueError("Unexpected local origin")
+    except httpx2.InvalidURL, ValueError:
         raise ToolInputError("PYTHON_REFACTOR_MCP_OLLAMA_URL must be a valid loopback HTTP origin") from None
-    if (
-        not loopback
-        or parsed.scheme != "http"
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-        or parsed.path not in ("", "/")
-    ):
-        raise ToolInputError(
-            "PYTHON_REFACTOR_MCP_OLLAMA_URL must be a loopback HTTP origin without credentials or a path"
-        )
-    return url.rstrip("/")
+    return parsed.copy_with(host="127.0.0.1") if parsed.host == "localhost" else parsed
 
 
 async def rank_candidates(
@@ -419,23 +455,47 @@ async def rank_candidates(
     return [int(i) for i in ranking.ids]
 
 
-def _fresh(items: list[IntentHit], root: Path) -> bool:
-    for hit in items:
-        file = Path(hit.symbol.file_path)
-        try:
-            if not file.resolve(strict=True).is_relative_to(root.resolve()):
+def _fresh(selected: list[Candidate], root: Path, pin: native_source.RootPin) -> bool:
+    deadline = time.monotonic() + _FRESHNESS_TIMEOUT
+    verified: set[tuple[tuple[str, ...], native_source.SourceIdentity, str]] = set()
+    try:
+        with native_source.bind_workspace(root, deadline=deadline) as workspace:
+            if workspace.identity != pin.identity:
                 return False
-            with file.open("rb") as stream:
-                raw = stream.read(MAX_FILE_BYTES + 1)
-            if len(raw) > MAX_FILE_BYTES or hashlib.sha256(raw).hexdigest() != hit.source_sha256:
-                return False
-        except OSError:
-            return False
+            for candidate in selected:
+                if time.monotonic() >= deadline:
+                    return False
+                digest = candidate.hit.source_sha256
+                key = (candidate.components, candidate.identity, digest)
+                if key in verified:
+                    continue
+                source = native_source.read_source(workspace, candidate.components, MAX_FILE_BYTES, deadline)
+                if source.identity != candidate.identity or hashlib.sha256(source.raw).hexdigest() != digest:
+                    return False
+                verified.add(key)
+    except OSError:
+        return False
     return True
+
+
+async def _verify_selected(selected: list[Candidate], root: Path, pin: native_source.RootPin) -> bool:
+    # The worker's callable holds a pin reference after the caller has departed.
+    try:
+        return await run_in_thread(
+            partial(_fresh, selected, root, pin),
+            timeout=_FRESHNESS_TIMEOUT,
+            error_cls=IntentSearchError,
+            op_name="intent source verification",
+        )
+    except IntentSearchError as failure:
+        if isinstance(failure.__cause__, TimeoutError):
+            return False
+        raise
 
 
 async def intent_search(root: Path, query: str, limit: int) -> IntentSearchResult:
     """Rerank fresh declarations locally, retaining an explicit lexical fallback on model failure."""
+    require_intent_search_support()
     if not query.strip() or len(query) > 500:
         raise ToolInputError("query must contain 1–500 characters")
     if not 1 <= limit <= 10:
@@ -445,48 +505,50 @@ async def intent_search(root: Path, query: str, limit: int) -> IntentSearchResul
     start = time.perf_counter()
     snapshot = await run_in_thread(
         lambda: collect_candidates(root, query),
-        timeout=30,
+        timeout=_SCAN_TIMEOUT,
         error_cls=IntentSearchError,
         op_name="intent candidate scan",
     )
-    selected = snapshot.candidates[:limit]
-    status: ModelStatus = "not_needed"
-    inference_ms = 0
-    if snapshot.candidates:
-        inference_start = time.perf_counter()
-        try:
-            async with (
-                asyncio.timeout(60),
-                httpx2.AsyncClient(
-                    base_url=endpoint,
-                    timeout=45,
-                    trust_env=False,
-                    follow_redirects=False,
-                ) as client,
-            ):
-                ranked = await rank_candidates(query, snapshot.candidates, limit, client, model)
-            selected = [snapshot.candidates[i] for i in ranked]
-            status = "ranked"
-        except httpx2.HTTPError, TimeoutError:
-            status = "unavailable"
-        except ValueError, KeyError, TypeError:
-            status = "invalid_response"
-        inference_ms = round((time.perf_counter() - inference_start) * 1000)
-    items = [c.hit for c in selected]
-    fresh = await run_in_thread(
-        lambda: _fresh(items, root), timeout=10, error_cls=IntentSearchError, op_name="intent source verification"
-    )
-    if not fresh:
-        items = []
-        status = "source_changed"
-    return IntentSearchResult(
-        items=items,
-        model=model,
-        model_status=status,
-        candidate_count=len(snapshot.candidates),
-        indexed_symbols=snapshot.indexed_symbols,
-        scanned_files=snapshot.scanned_files,
-        scan_failures=snapshot.failures,
-        elapsed_ms=round((time.perf_counter() - start) * 1000),
-        inference_ms=inference_ms,
-    )
+    pin = snapshot.take_root_pin()
+    try:
+        selected = snapshot.candidates[:limit]
+        status: ModelStatus = "not_needed"
+        inference_ms = 0
+        if snapshot.candidates:
+            inference_start = time.perf_counter()
+            try:
+                async with (
+                    asyncio.timeout(60),
+                    httpx2.AsyncClient(
+                        base_url=endpoint,
+                        timeout=45,
+                        trust_env=False,
+                        follow_redirects=False,
+                    ) as client,
+                ):
+                    ranked = await rank_candidates(query, snapshot.candidates, limit, client, model)
+                selected = [snapshot.candidates[i] for i in ranked]
+                status = "ranked"
+            except httpx2.HTTPError, TimeoutError:
+                status = "unavailable"
+            except ValueError, KeyError, TypeError:
+                status = "invalid_response"
+            inference_ms = round((time.perf_counter() - inference_start) * 1000)
+        if selected and not await _verify_selected(selected, root, pin):
+            items = []
+            status = "source_changed"
+        else:
+            items = [candidate.hit for candidate in selected]
+        return IntentSearchResult(
+            items=items,
+            model=model,
+            model_status=status,
+            candidate_count=len(snapshot.candidates),
+            indexed_symbols=snapshot.indexed_symbols,
+            scanned_files=snapshot.scanned_files,
+            scan_failures=snapshot.failures,
+            elapsed_ms=round((time.perf_counter() - start) * 1000),
+            inference_ms=inference_ms,
+        )
+    finally:
+        del pin
