@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import LspFeatureUnsupportedError, ToolInputError
+from python_refactor_mcp.errors import BackendError, LspFeatureUnsupportedError, ToolInputError
 from python_refactor_mcp.models import (
     FoldingRange,
     Position,
@@ -198,17 +198,16 @@ async def get_symbol_outline(
     if max_nodes is not None and max_nodes < 1:
         raise ToolInputError("max_nodes must be greater than or equal to 1")
 
+    scan_root = config.workspace_root
+    candidate_files: list[Path] | None = None
     if file_paths is not None:
         candidate_files = [_require_file("file_paths", p) for p in file_paths]
     elif file_path is not None:
         candidate_files = [_require_file("file_path", file_path)]
     elif directory:
-        effective_root = Path(directory).resolve()
-        if not effective_root.is_dir():
+        scan_root = Path(directory).resolve()
+        if not scan_root.is_dir():
             raise ToolInputError(f"{directory} is not an existing directory (parameter: directory)")
-        candidate_files = python_files(effective_root)
-    else:
-        candidate_files = python_files(config.workspace_root)
 
     normalized_kinds = {kind.strip().lower() for kind in kind_filter} if kind_filter else None
     compiled_pattern: re.Pattern[str] | None = None
@@ -217,6 +216,11 @@ async def get_symbol_outline(
             compiled_pattern = re.compile(name_pattern)
         except re.error as exc:
             raise ToolInputError(f"name_pattern is not a valid regex '{name_pattern}': {exc}") from exc
+
+    if candidate_files is None:
+        if limit is not None and limit < 1:
+            raise ToolInputError("limit must be greater than or equal to 1")
+        candidate_files = python_files(scan_root).require_complete(BackendError)
 
     def _collect_matching(items: list[SymbolOutlineItem]) -> list[SymbolOutlineItem]:
         """Recursively collect items matching the active kind/name filters."""

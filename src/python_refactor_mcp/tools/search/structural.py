@@ -24,12 +24,9 @@ from python_refactor_mcp.models import (
 )
 from python_refactor_mcp.tools.refactoring.helpers import post_apply_diagnostics
 from python_refactor_mcp.util.cst_apply import apply_cst_transformer_batch
+from python_refactor_mcp.util.file_filter import python_files
 
-from ._helpers import (
-    apply_limit_items,
-    python_files,
-    range_sort_key,
-)
+from ._helpers import apply_limit_items, range_sort_key
 
 if TYPE_CHECKING:
     from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
@@ -151,7 +148,13 @@ async def structural_search(
 
     matcher = compile_pattern(pattern)
 
-    candidate_files = [Path(file_path).resolve()] if file_path is not None else python_files(config.workspace_root)
+    enumeration_failures: list[ScanFailure] = []
+    if file_path is not None:
+        candidate_files = [Path(file_path).resolve()]
+    else:
+        scan = python_files(config.workspace_root)
+        candidate_files = scan.files
+        enumeration_failures = scan.failures
 
     def _scan_file(path: Path) -> list[StructuralMatch]:
         source = path.read_text(encoding="utf-8")
@@ -208,7 +211,7 @@ async def structural_search(
     ]
     flattened = [item for result in all_results if isinstance(result, list) for item in result]
     sorted_items = sorted(flattened, key=lambda item: (item.file_path, *range_sort_key(item.range)))
-    return apply_limit_items(sorted_items, limit), files_scanned, scan_failures
+    return apply_limit_items(sorted_items, limit), files_scanned, [*enumeration_failures, *scan_failures]
 
 
 # ── structural_replace ───────────────────────────────────────────────────

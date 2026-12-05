@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
+
+from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.models import ScanFailure
 
 _DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
     {
@@ -23,11 +27,26 @@ _DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class PythonFileScan:
+    """Files found during a workspace walk and the directories it could not enumerate."""
+
+    files: list[Path]
+    failures: list[ScanFailure]
+
+    def require_complete(self, error_cls: type[BackendError]) -> list[Path]:
+        """Reject partial discovery when the caller requires a complete file set."""
+        if self.failures:
+            error_types = ", ".join(failure.error_type for failure in self.failures[:3])
+            raise error_cls(f"Could not enumerate {len(self.failures)} directory(s): {error_types}.")
+        return self.files
+
+
 def python_files(
     root: Path,
     exclude_dirs: set[str] | None = None,
-) -> list[Path]:
-    """Return Python files below *root* in stable order, skipping excluded directories.
+) -> PythonFileScan:
+    """Find Python files and enumeration failures below *root* in stable order.
 
     Uses ``os.walk`` with top-down pruning so excluded subtrees are never
     entered.  Falls back to ``_DEFAULT_EXCLUDE_DIRS`` when *exclude_dirs* is
@@ -35,7 +54,13 @@ def python_files(
     """
     effective = exclude_dirs if exclude_dirs is not None else _DEFAULT_EXCLUDE_DIRS
     results: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    failures: list[ScanFailure] = []
+
+    def record_error(error: OSError) -> None:
+        directory = os.fsdecode(error.filename) if error.filename is not None else str(root)
+        failures.append(ScanFailure(file_path=directory, phase="enumerate", error_type=type(error).__name__))
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=record_error):
         # Prune excluded directories in-place so os.walk skips them.
         dirnames[:] = [d for d in dirnames if d not in effective]
         for filename in filenames:
@@ -43,7 +68,10 @@ def python_files(
                 full_path = Path(dirpath) / filename
                 if full_path.is_file():
                     results.append(full_path)
-    return sorted(results)
+    return PythonFileScan(
+        files=sorted(results),
+        failures=sorted(failures, key=lambda failure: (failure.file_path, failure.error_type)),
+    )
 
 
 _TEST_DIRECTORY_NAMES: frozenset[str] = frozenset({"tests", "test"})

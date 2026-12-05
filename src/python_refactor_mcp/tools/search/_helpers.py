@@ -19,8 +19,7 @@ from python_refactor_mcp.models import (
     ScanFailure,
     SymbolInfo,
 )
-from python_refactor_mcp.util.file_filter import is_test_file
-from python_refactor_mcp.util.file_filter import python_files as _filtered_python_files
+from python_refactor_mcp.util.file_filter import is_test_file, python_files
 
 DIAGNOSTIC_TAG_UNNECESSARY = 1
 
@@ -101,11 +100,6 @@ class JediSearchBackend(Protocol):
         ...
 
 
-def python_files(root: Path) -> list[Path]:
-    """Return Python files below a root path in stable order, excluding common non-project dirs."""
-    return _filtered_python_files(root)
-
-
 def range_sort_key(range_value: Range) -> tuple[int, int, int, int]:
     """Build stable sort key for model ranges."""
     return (
@@ -134,7 +128,7 @@ def name_position(line_text: str, default_col: int, name: str) -> int:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedTargets:
-    """Files a workspace search scan will inspect plus the requested scopes that do not exist."""
+    """Files a workspace search scan will inspect and failures encountered resolving them."""
 
     files: list[Path]
     failures: list[ScanFailure]
@@ -161,6 +155,7 @@ def resolve_target_files(
     if file_path is not None and file_paths is not None:
         raise ToolInputError("file_path and file_paths are mutually exclusive (parameters: file_path, file_paths)")
     effective_root = Path(directory).resolve() if directory else config.workspace_root
+    failures: list[ScanFailure] = []
     if file_paths is not None:
         requested = [Path(path).resolve() for path in file_paths]
     elif file_path is not None:
@@ -168,11 +163,13 @@ def resolve_target_files(
     else:
         if not effective_root.is_dir():
             return ResolvedTargets(files=[], failures=[_resolve_failure(effective_root, "NotADirectoryError")])
-        requested = python_files(effective_root)
+        scan = python_files(effective_root)
+        requested = scan.files
+        failures.extend(scan.failures)
     if exclude_test_files:
         requested = [path for path in requested if not is_test_file(path, effective_root)]
     files = [path for path in requested if path.is_file()]
-    failures = [_resolve_failure(path, "IsADirectoryError") for path in requested if not path.is_file()]
+    failures.extend(_resolve_failure(path, "IsADirectoryError") for path in requested if not path.is_file())
     return ResolvedTargets(files=files, failures=failures)
 
 

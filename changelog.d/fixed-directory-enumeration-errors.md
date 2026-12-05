@@ -1,0 +1,1 @@
+- **Fixed:** Workspace scans now surface directory enumeration failures. Tools with partial results keep readable results and report skipped directories in `scan_failures` with phase `enumerate`. Complete-result and write-planning tools reject incomplete scans. Use `get_workspace_diagnostics` when partial diagnostics are useful.

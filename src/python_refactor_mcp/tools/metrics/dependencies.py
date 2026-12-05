@@ -252,17 +252,20 @@ async def get_module_dependencies(
         raise ToolInputError("limit must be greater than or equal to 1")
     workspace_root = config.workspace_root
     paths: list[Path]
+    scan_failures: list[ScanFailure] = []
     if file_paths:
         paths = [Path(fp) for fp in file_paths]
     elif file_path:
         paths = [Path(file_path)]
     else:
-        paths = python_files(workspace_root)
+        scan = python_files(workspace_root)
+        paths = scan.files
+        scan_failures.extend(scan.failures)
 
     all_deps: list[ModuleDependency] = []
     modules: set[str] = set()
     graph: dict[str, set[str]] = {}
-    scan_failures: list[ScanFailure] = []
+    files_scanned = 0
     import_roots = workspace_import_roots(workspace_root)
 
     for fp in sorted(paths):
@@ -280,6 +283,7 @@ async def get_module_dependencies(
             )
             continue
 
+        files_scanned += 1
         modules.add(source)
         if source not in graph:
             graph[source] = set()
@@ -325,7 +329,7 @@ async def get_module_dependencies(
         dependencies=dependencies,
         modules=sorted(modules),
         circular_dependencies=cycles,
-        files_scanned=len(paths) - len(scan_failures),
+        files_scanned=files_scanned,
         total_dependencies=len(all_deps),
         truncated=truncated,
         scan_failures=scan_failures,

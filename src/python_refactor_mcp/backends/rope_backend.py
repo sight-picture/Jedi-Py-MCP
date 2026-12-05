@@ -980,7 +980,7 @@ class RopeBackend:
 
             snapshots: dict[Path, bytes] = {}
             workspace_root = self._config.workspace_root.resolve()
-            for path in python_files(workspace_root):
+            for path in python_files(workspace_root).require_complete(RopeError):
                 resolved = path.resolve()
                 try:
                     relative = resolved.relative_to(workspace_root)
