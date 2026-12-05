@@ -1,6 +1,6 @@
 # Jedi-Py-MCP
 
-[![CI](https://github.com/darylmcd/Jedi-Py-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/darylmcd/Jedi-Py-MCP/actions/workflows/ci.yml)
+[![CI](https://github.com/sight-picture/Jedi-Py-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/sight-picture/Jedi-Py-MCP/actions/workflows/ci.yml)
 
 Production-oriented Python MCP server for code analysis and refactoring, combining three backends behind bounded tool profiles.
 
@@ -46,5 +46,4 @@ Runs entirely on your local machine — no telemetry, no network requests, no da
 
 ## Support
 
-- **Issues:** https://github.com/darylmcd/Jedi-Py-MCP/issues
-- **Discussions:** https://github.com/darylmcd/Jedi-Py-MCP/discussions
+- **Issues:** https://github.com/sight-picture/Jedi-Py-MCP/issues

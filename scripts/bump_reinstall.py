@@ -163,10 +163,10 @@ def assemble_changelog(
     updated = _replace_exactly_once(
         updated,
         rf"^\[Unreleased\]: .*/compare/v{re.escape(str(current))}\.\.\.HEAD$",
-        f"[Unreleased]: https://github.com/darylmcd/Jedi-Py-MCP/compare/v{target}...HEAD",
+        f"[Unreleased]: https://github.com/sight-picture/Jedi-Py-MCP/compare/v{target}...HEAD",
         "Unreleased comparison link",
     )
-    link = f"[{target}]: https://github.com/darylmcd/Jedi-Py-MCP/releases/tag/v{target}"
+    link = f"[{target}]: https://github.com/sight-picture/Jedi-Py-MCP/releases/tag/v{target}"
     updated = _replace_exactly_once(
         updated,
         r"^(\[Unreleased\]:[^\n]+)$",
