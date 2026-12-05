@@ -1,6 +1,6 @@
 # Jedi intent-search pilot — 2026-11-21
 
-## Decision
+## November prototype
 
 | Item | Finding |
 |---|---|
@@ -8,7 +8,7 @@
 | Quality | Qwen improves this small fixture over the same lexical candidate retriever: 6/10 successful queries versus 4/10. |
 | Latency | Median 1,206.5 ms through MCP versus 347.5 ms for the lexical scan alone. Keep the added latency explicit. |
 | Context | Savings attributable to the model are unproven. Limits explain most savings against broad existing-tool responses. |
-| Deployment | Local, unmerged prototype in `D:/Jedi-Py-MCP-intent-search`; shared MCP registrations are unchanged. |
+| Measured deployment | Local, unmerged November prototype in `D:/Jedi-Py-MCP-intent-search`. |
 | Recommendation | Continue the Ollama pilot. Broaden candidate coverage and evaluate held-out repositories before a default rollout. |
 
 ## Measurements
@@ -85,18 +85,18 @@ Limitations: ten authored questions from one repository; manually selected imple
 
 Intermediate runs remain in the local cache. Run 1 had an invalid profile baseline and must not support comparisons. Runs 2/3 preceded correction of the filename heuristic that excluded production `test_impact.py`. Run 3 overlapped validation and must not support isolated latency claims. Run 4 follows the corrections and ran after CI completed. Queries, labels and model prompt were not tuned to these intermediate rankings.
 
-## Implementation and validation
+## Current Windows pilot
 
-- New tool is read-only and uses the existing workspace routing and owned background-thread mechanism. Existing semantic search tools remain available.
+- Both profiles advertise the read-only tool. Calls need a local Windows NTFS or ReFS workspace. Unsupported hosts receive `INTENT_SEARCH_UNSUPPORTED` before workspace resolution.
 - Scan fresh Python declarations; exclude explicit test directories, dependency/build directories and `conftest.py`. Keep legitimate production names such as `test_impact.py`.
-- Bound file reads to 1 MiB. Return explicit file failures. Return only source-authored locations, hashes and excerpts; Qwen supplies ordering, never executable code or invented paths.
+- Bind and walk a local volume through verified directory handles. Read regular single-link source handles up to 1 MiB. Return structured failures and source-authored locations, hashes and excerpts. Qwen supplies ordering.
 - Restrict the configured endpoint to loopback HTTP, ignore proxy environment, refuse redirects and remote-model inventory entries. This assumes the local Ollama service and its inventory are trusted.
 - Validate closed-set IDs, output length, completion status and context budget. Return explicit lexical fallback on unavailable or malformed inference. Propagate cancellation.
-- Re-read selected files and compare hashes after inference. Invalidate changed selections; this is not an atomic snapshot of the whole workspace.
-- Regression coverage includes Unicode/UTF-16 locations, BOM offsets, continued declarations, filename classification, workspace containment, local/cloud configuration, malformed/partial output, fallback, cancellation and source changes. Real-model ranking is exercised by the replay; automated stdio tests exercise both profiles without a model dependency.
-- Full `just ci` through the machine validation gate: lint, changelog, formatting, Pyright and mypy pass; 1,436 unit/contract tests and 37 integration tests pass. One existing file-symlink test skips because this runner lacks file-symlink privilege; that path is not verified by this gate.
+- Rebind the workspace while a share-delete handle pins its original identity. Independently verify each selected file identity and raw digest after inference. Invalidate changed selections. Returned names describe the observed source and can change after the call.
+- Automated tests exercise real native filesystem operations, exact Python coordinates, mocked model responses, cancellation and both stdio profiles. The measurements above belong to the November prototype. The current native implementation has no live-model replay measurements.
+- Historical November gate passed lint, changelog, formatting, Pyright, mypy, 1,436 unit/contract tests and 37 integration tests. One file-symlink test skipped for lack of privilege.
 - Exposed and fixed the live-count guard incorrectly treating dated historical audit measurements as current-state documentation. Added regression coverage while preserving the historical snapshot.
-- Exposed and fixed shared directory enumeration silently ignoring `os.walk` errors. Track the unmerged repair in `directory-enumeration-silent-errors`; do not close the row until it ships. Other existing scan/backlog rows remain open.
+- The shared directory enumeration repair shipped in [PR #235](https://github.com/sight-picture/Jedi-Py-MCP/pull/235) at `57e3247e40296fc643976a3961f2ba24e0d614af`. The intent pilot shares its exclusion and structured failure policy and lists directories through verified handles.
 - Desktop worktree creation RPC stalled without a checkout/result; CLI creation succeeded. Global tooling defect tracked in claude-config PR #1702, `codex-create-worktree-rpc-no-result`.
 
 ## Packaging options for the later decision

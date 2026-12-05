@@ -1,1 +1,1 @@
-- **Added:** Read-only `intent_search` in both profiles: fresh production-Python declarations ranked through a loopback-only Ollama model, bounded source output and explicit fallback/source-change status.
+- **Added** read-only `intent_search` in both profiles for local Windows NTFS and ReFS workspaces, with fresh production-Python declarations, optional loopback Ollama ranking and explicit fallback and source-change status.

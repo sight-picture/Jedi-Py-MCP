@@ -520,6 +520,29 @@ def test_first_line_bom_is_counted_in_source_offsets(tmp_path):
     assert (hit.excerpt_start_line, hit.excerpt) == (0, "def transmit(): pass")
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_parser_physical_line_matches_python(tmp_path, newline):
+    body = '    """transmit\v\x85\u2028\u2029 counter"""'
+    physical_lines = ["# coding: utf-8", "\fdef 𝕘():", body, "    return 1"]
+    raw = (newline.join(physical_lines) + newline).encode()
+    (tmp_path / "unicode.py").write_bytes(raw)
+    hit = intent.collect_candidates(tmp_path, "transmit counter").candidates[0].hit
+    assert (hit.symbol.range.start.line, hit.symbol.range.start.character) == (1, 5)
+    assert (hit.symbol.range.end.line, hit.symbol.range.end.character) == (1, 7)
+    assert hit.source_sha256 == hashlib.sha256(raw).hexdigest()
+    assert (hit.excerpt_start_line, hit.excerpt) == (1, "\n".join(physical_lines[1:]))
+
+
+def test_lone_cr_second_line_encoding_cookie(tmp_path):
+    definition = ["def transmit():", '    """Transmit a café counter."""']
+    raw = "\r".join(["", "# coding: cp1252", *definition, ""]).encode("cp1252")
+    (tmp_path / "cookie.py").write_bytes(raw)
+    hit = intent.collect_candidates(tmp_path, "transmit counter").candidates[0].hit
+    assert (hit.symbol.range.start.line, hit.symbol.range.start.character, hit.symbol.range.end.character) == (2, 4, 12)
+    assert hit.source_sha256 == hashlib.sha256(raw).hexdigest()
+    assert (hit.excerpt_start_line, hit.excerpt) == (2, "\n".join(definition))
+
+
 @pytest.mark.parametrize("prefix", ["def", "async def", "class"])
 def test_name_after_explicit_line_continuation(tmp_path, prefix):
     text = prefix + " \\\n    transmit" + (": pass\n" if prefix == "class" else "(): pass\n")
@@ -593,6 +616,22 @@ async def test_local_transport_and_valid_model_envelope(monkeypatch, endpoint, s
     ) as client:
         assert await intent.rank_candidates("fixture", [], 1, client, intent.DEFAULT_MODEL) == []
     assert requests == [sent, sent.removesuffix("tags") + "chat"]
+
+
+@pytest.mark.parametrize("override", [{"done": "true"}, {"prompt_eval_count": -1}])
+async def test_model_protocol_rejects_wrong_completion_values_without_source(override):
+    def handler(request):
+        response = reply(request, [])
+        if request.url.path == "/api/tags":
+            return response
+        return httpx2.Response(200, json=json.loads(response.content) | override)
+
+    async with httpx2.AsyncClient(
+        base_url="http://127.0.0.1",
+        transport=httpx2.MockTransport(handler),
+    ) as client:
+        with pytest.raises(ValueError):
+            await intent.rank_candidates("fixture", [], 1, client, intent.DEFAULT_MODEL)
 
 
 async def test_unsupported_platform_short_circuits_registered_and_direct_calls(tmp_path, monkeypatch):
@@ -746,15 +785,25 @@ async def test_malformed_inventory_is_explicit_fallback(source, monkeypatch, pay
         {"done": True, "done_reason": "stop", "prompt_eval_count": 8190},
         {"done": True, "done_reason": "stop", "prompt_eval_count": True},
         {"done": True, "done_reason": "stop", "prompt_eval_count": 1000, "message": {"content": "bad json"}},
+        {"done": "true"},
+        {"done": 1},
+        {"prompt_eval_count": -1},
+        {"prompt_eval_count": 8192 - 256},
     ],
 )
 async def test_incomplete_or_invalid_generation_is_explicit_fallback(source, monkeypatch, payload):
     def handler(request):
-        return reply(request, []) if request.url.path == "/api/tags" else httpx2.Response(200, json=payload)
+        response = reply(request, ["1", "0"])
+        if request.url.path == "/api/tags":
+            return response
+        return httpx2.Response(200, json=json.loads(response.content) | payload)
 
     install_transport(monkeypatch, handler)
-    result = await intent.intent_search(source.parent, "workspace request", 2)
-    assert result.model_status == "invalid_response" and result.items
+    result = await intent.intent_search(source.parent, "project request", 2)
+    assert result.model_status == "invalid_response"
+    lexical = intent.collect_candidates(source.parent, "project request").candidates
+    assert len(lexical) == 2
+    assert [item.symbol.name for item in result.items] == [candidate.hit.symbol.name for candidate in lexical]
 
 
 @pytest.mark.parametrize("query,limit", [(" ", 5), ("x" * 501, 5), ("workspace", 0), ("workspace", 11)])

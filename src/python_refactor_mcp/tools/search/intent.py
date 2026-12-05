@@ -35,6 +35,7 @@ DUPLICATE_INTERFACE_LIMIT = 3
 MAX_FILE_BYTES = 1_048_576
 _SCAN_TIMEOUT = 30
 _FRESHNESS_TIMEOUT = 10
+_PHYSICAL_BYTES_LINE = re.compile(rb"[^\r\n]*(?:\r\n|\r|\n|$)")
 _HTTP_ORIGIN = re.compile(r"http://(?:[a-z0-9.]+|\[[0-9a-f:.]+\])(?::[0-9]+)?/?", re.IGNORECASE | re.ASCII)
 type ModelStatus = Literal["ranked", "not_needed", "unavailable", "invalid_response", "source_changed"]
 
@@ -221,9 +222,23 @@ def collect_candidates(root: Path, query: str) -> CandidateSet:
         raise IntentSearchError(f"Intent workspace scan failed: {type(exc).__name__}") from exc
 
 
+def _decode_source(raw: bytes) -> str:
+    physical_lines = _PHYSICAL_BYTES_LINE.finditer(raw)
+
+    def readline() -> bytes:
+        line = next(physical_lines, None)
+        if line is None:
+            return b""
+        # tokenize.detect_encoding expects its input line to end in LF.
+        return line[0].removesuffix(b"\r") + b"\n" if line[0].endswith(b"\r") else line[0]
+
+    encoding, _ = tokenize.detect_encoding(readline)
+    return raw.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _declared_candidates(source: native_source.Source, file: Path, text: str, tree: ast.AST) -> list[Candidate]:
     relative = "/".join(source.components)
-    lines = text.splitlines()
+    lines = text.split("\n")
     digest = hashlib.sha256(source.raw).hexdigest()
     has_bom = source.raw.startswith(b"\xef\xbb\xbf")
     candidates: list[Candidate] = []
@@ -305,8 +320,7 @@ def _collect_workspace(workspace: native_source.Workspace, query: str, deadline:
         file = root.joinpath(*source.components)
         raw = source.raw
         try:
-            encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
-            text = raw.decode(encoding)
+            text = _decode_source(raw)
             tree = ast.parse(text)
         except (UnicodeError, SyntaxError) as exc:
             failures.append(ScanFailure(file_path=str(file), phase="parse", error_type=type(exc).__name__))
@@ -444,10 +458,10 @@ async def rank_candidates(
     )
     response.raise_for_status()
     data = response.json()
-    if not isinstance(data, dict) or not data.get("done") or data.get("done_reason") != "stop":
+    if not isinstance(data, dict) or data.get("done") is not True or data.get("done_reason") != "stop":
         raise ValueError("Incomplete ranking")
     prompt_tokens = data.get("prompt_eval_count")
-    if type(prompt_tokens) is not int or prompt_tokens >= 8192 - 256:
+    if type(prompt_tokens) is not int or not 0 <= prompt_tokens < 8192 - 256:
         raise ValueError("Ranking context exhausted")
     ranking = _Ranking.model_validate_json(data["message"]["content"])
     if len(ranking.ids) > limit or len(set(ranking.ids)) != len(ranking.ids) or any(i not in ids for i in ranking.ids):
