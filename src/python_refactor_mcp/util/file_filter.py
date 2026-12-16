@@ -49,6 +49,10 @@ def scan_path_kind(path: Path) -> int | None:
         return stat.S_IFMT(path.stat().st_mode)
     except (FileNotFoundError, NotADirectoryError, ValueError):
         return None
+    except OSError as error:
+        if getattr(error, "winerror", None) == 123:  # ERROR_INVALID_NAME
+            return None
+        raise
 
 
 def python_files(

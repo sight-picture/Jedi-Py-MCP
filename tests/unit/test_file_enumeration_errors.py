@@ -23,7 +23,7 @@ from python_refactor_mcp.errors import BackendError, RopeError, ToolInputError
 from python_refactor_mcp.models import PaginatedDeadCode, ScanFailure
 from python_refactor_mcp.tool_runtime import MultiWorkspaceContext, tool_error_boundary
 from python_refactor_mcp.tools import analysis, metrics, navigation, refactoring, search
-from python_refactor_mcp.workspace_registry import WorkspaceBackends
+from python_refactor_mcp.workspace_registry import WorkspaceBackends, WorkspaceRegistry
 from tests.helpers import make_config, make_diag, make_location, many_returning
 
 type DeniedWalk = tuple[set[Path], Callable[..., None]]
@@ -224,7 +224,12 @@ async def test_entry_metadata_rechecks_queued_directory_before_descending(
 
 
 @pytest.mark.parametrize("scope", ["single", "batch", "directory"])
-@pytest.mark.parametrize("state", ["denied", "missing", "wrong_kind"])
+@pytest.mark.parametrize("state", [
+    "denied",
+    "missing",
+    "wrong_kind",
+    pytest.param("invalid_name", marks=pytest.mark.skipif(os.name != "nt", reason="Windows filename syntax")),
+])
 @pytest.mark.parametrize("tool_name", ["search", "outline"])
 async def test_target_metadata_at_search_and_outline_tool_boundaries(
     workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
@@ -233,8 +238,10 @@ async def test_target_metadata_at_search_and_outline_tool_boundaries(
     pyright = AsyncMock()
     pyright.get_diagnostics_many.side_effect = many_returning([])
     pyright.get_references.return_value = []
+    registered = WorkspaceRegistry()
+    await registered.set_roots([workspace.root])
     registry = MagicMock()
-    registry.resolve_workspace_root.return_value = workspace.root
+    registry.resolve_workspace_root.side_effect = registered.resolve_workspace_root
     registry.get_backends = AsyncMock(return_value=WorkspaceBackends(
         config=make_config(workspace.root), pyright=pyright, jedi=MagicMock(), rope=MagicMock()
     ))
@@ -249,6 +256,9 @@ async def test_target_metadata_at_search_and_outline_tool_boundaries(
         attempted = _unavailable_stat(monkeypatch, target, PermissionError(errno.EACCES, _PRIVATE_PAYLOAD))
     elif state == "missing":
         target = workspace.root / "does_not_exist"
+        error_type = "FileNotFoundError"
+    elif state == "invalid_name":
+        target = workspace.root / "bad<name.py"
         error_type = "FileNotFoundError"
     elif scope == "directory":
         target = workspace.source
