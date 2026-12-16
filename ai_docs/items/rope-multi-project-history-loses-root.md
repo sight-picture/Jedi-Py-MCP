@@ -1,6 +1,6 @@
 # rope-multi-project-history-loses-root — Preserve project identity in Rope undo
 
-**row:** `rope-multi-project-history-loses-root` · **pri:** `Critical` · **size:** `S` · **verified:** `cf1c689e4bdadc9f2bad13ec070e21df65aa8d26`
+**row:** `rope-multi-project-history-loses-root` · **pri:** `Critical` · **size:** `S`
 
 ## Anchors
 
@@ -12,7 +12,7 @@
 
 - [ ] After a multi-project rename, restart the primary backend and undo and redo. Each affected file is restored or reapplied in its original project, and a same-named primary-project file is unchanged.
 - [ ] Unresolvable project identity in old history never causes writes. Verify behavior for existing single-project history and current multi-project transactional rollback.
-- [ ] Review any persisted-history format, migration, or public behavior change under ADR 0001 before implementation.
+- [ ] Obtain operator approval under D8 before changing the persisted-history format or making another one-way design decision. Apply ADR 0001 and provide a migration note if public behavior breaks.
 
 ## Evidence
 
