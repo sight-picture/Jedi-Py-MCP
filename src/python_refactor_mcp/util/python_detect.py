@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 from python_refactor_mcp.errors import ConfigError
+from python_refactor_mcp.util.shared import is_network_or_device_path
 
 
 def _venv_python_executable(venv_path: Path) -> Path:
@@ -49,7 +50,7 @@ def detect_python(workspace_root: Path) -> tuple[Path, Path | None]:
                 venv_section = poetry_section.get("virtualenvs")
                 if isinstance(venv_section, dict):
                     path_value = venv_section.get("path")
-                    if isinstance(path_value, str):
+                    if isinstance(path_value, str) and not is_network_or_device_path(path_value):
                         candidate = Path(path_value)
                         if not candidate.is_absolute():
                             candidate = workspace_root / candidate
@@ -58,7 +59,7 @@ def detect_python(workspace_root: Path) -> tuple[Path, Path | None]:
                             return python_path, candidate
 
     virtual_env = os.environ.get("VIRTUAL_ENV")
-    if virtual_env is not None:
+    if virtual_env is not None and not is_network_or_device_path(virtual_env):
         candidate = Path(virtual_env)
         python_path = _venv_python_executable(candidate)
         if candidate.is_dir() and python_path.exists():
