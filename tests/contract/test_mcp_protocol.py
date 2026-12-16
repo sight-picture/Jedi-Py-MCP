@@ -54,7 +54,7 @@ async def test_tool_profiles_cover_complete_catalog() -> None:
     advertised: set[str] = set()
     for profile in TOOL_PROFILES:
         advertised.update(tool.name for tool in await _profile_tools(profile))
-    assert len(catalog) == 108
+    assert len(catalog) == 109
     assert advertised == catalog
 
 
@@ -64,7 +64,7 @@ def test_profile_policy_counts_are_explicit() -> None:
         profile: len(tool_names_for_profile(profile))
         for profile in TOOL_PROFILES
     }
-    assert counts == {"analysis": 56, "refactoring": 75}
+    assert counts == {"analysis": 57, "refactoring": 76}
 
 
 # (profile, surface, tool name) triples where prose legitimately matches a hidden
@@ -266,6 +266,7 @@ _ROOT_PATH_SELECTOR_TOOLS = frozenset(
         "get_test_coverage_map",
         "list_environments",
         "project_search",
+        "intent_search",
         "redo_refactoring",
         "restart_server",
         "restructure",

@@ -173,6 +173,7 @@ from python_refactor_mcp.tools import analysis, composite, metrics, navigation, 
 from python_refactor_mcp.tools.metrics.security import security_scan as _security_scan
 from python_refactor_mcp.tools.metrics.test_map import get_test_coverage_map as _get_test_coverage_map
 from python_refactor_mcp.tools.refactoring.security_autofix import security_autofix as _security_autofix
+from python_refactor_mcp.tools.search import intent as _intent
 from python_refactor_mcp.tools.search.structural import structural_replace as _structural_replace
 from python_refactor_mcp.util.shared import apply_limit
 
@@ -192,6 +193,18 @@ DEFAULT_SEARCH_SYMBOLS_LIMIT = 200
 DEFAULT_DEAD_CODE_LIMIT = 200
 DEFAULT_CODE_METRICS_LIMIT = 200
 DEFAULT_MODULE_DEPENDENCIES_LIMIT = 500
+
+
+async def intent_search(
+    ctx: Context,
+    query: Annotated[str, Field(min_length=1, max_length=500, description="Natural-language description of code to locate.")],
+    limit: Annotated[int, Field(ge=1, le=10, description="Maximum ranked source-backed declarations to return.")] = 5,
+    root_path: WorkspaceRootPath = None,
+) -> _intent.IntentSearchResult:
+    """Find production Python code by intent on Windows (local NTFS or ReFS). An optional local Ollama model reranks up to 24 fresh AST candidates. Returns exact symbol locations, source hashes, bounded excerpts and explicit model_status. Unavailable/invalid inference returns lexical fallback. Results are advisory, not complete references or edit targets. Source changes invalidate selected results. Related: search_symbols, project_search, get_context."""
+    _intent.require_intent_search_support()
+    app = get_current_backends()
+    return await _intent.intent_search(app.config.workspace_root, query, limit)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2017,6 +2030,7 @@ _REFACTORING_SUPPORT_TOOLS = frozenset(
         "list_environments",
         "prepare_rename",
         "search_symbols",
+        "intent_search",
         "security_scan",
         "selection_range",
         "server_status",
@@ -2096,6 +2110,7 @@ TOOL_RECORDS: tuple[ToolRecord, ...] = (
     ToolRecord(fix_module_names, DESTRUCTIVE_ANNOTATIONS),
     ToolRecord(find_constructors, READ_ONLY_ANNOTATIONS),
     ToolRecord(search_symbols, READ_ONLY_ANNOTATIONS),
+    ToolRecord(intent_search, READ_ONLY_ANNOTATIONS),
     ToolRecord(structural_search, READ_ONLY_ANNOTATIONS),
     ToolRecord(dead_code_detection, READ_ONLY_ANNOTATIONS, renamed_params=_SCAN_DIRECTORY_RENAME),
     ToolRecord(unused_symbol_sweep, READ_ONLY_ANNOTATIONS, renamed_params=_SCAN_DIRECTORY_RENAME),
@@ -2297,7 +2312,14 @@ def build_tools(profile: ToolProfile) -> list[Tool]:
     return [
         _forbid_unknown_arguments(
             Tool.from_function(
-                tool_error_boundary(record.func, workspace=record.workspace),
+                tool_error_boundary(
+                    record.func,
+                    workspace=(
+                        WorkspaceUse.NONE
+                        if record.func is intent_search and not _intent.supports_intent_search()
+                        else record.workspace
+                    ),
+                ),
                 description=profile_description(inspect.getdoc(record.func) or "", selected_names),
                 annotations=record.annotations,
             ),

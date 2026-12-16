@@ -9,7 +9,7 @@ from pathlib import Path
 from python_refactor_mcp.errors import BackendError
 from python_refactor_mcp.models import ScanFailure
 
-_DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
+DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
     {
         ".venv",
         "venv",
@@ -49,10 +49,10 @@ def python_files(
     """Find Python files and enumeration failures below *root* in stable order.
 
     Uses ``os.walk`` with top-down pruning so excluded subtrees are never
-    entered.  Falls back to ``_DEFAULT_EXCLUDE_DIRS`` when *exclude_dirs* is
+    entered.  Falls back to ``DEFAULT_EXCLUDE_DIRS`` when *exclude_dirs* is
     ``None``.
     """
-    effective = exclude_dirs if exclude_dirs is not None else _DEFAULT_EXCLUDE_DIRS
+    effective = exclude_dirs if exclude_dirs is not None else DEFAULT_EXCLUDE_DIRS
     results: list[Path] = []
     failures: list[ScanFailure] = []
 
@@ -74,7 +74,7 @@ def python_files(
     )
 
 
-_TEST_DIRECTORY_NAMES: frozenset[str] = frozenset({"tests", "test"})
+TEST_DIRECTORY_NAMES: frozenset[str] = frozenset({"tests", "test"})
 
 
 def is_test_file(path: Path, root: Path | None = None) -> bool:
@@ -97,4 +97,4 @@ def is_test_file(path: Path, root: Path | None = None) -> bool:
         relative_parent = path.resolve().relative_to(root.resolve()).parent
     except (ValueError, OSError):
         return False
-    return any(os.path.normcase(part) in _TEST_DIRECTORY_NAMES for part in relative_parent.parts)
+    return any(os.path.normcase(part) in TEST_DIRECTORY_NAMES for part in relative_parent.parts)
