@@ -54,7 +54,6 @@
 
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
-| `nested-workspace-recursive-scan` | Medium | — | **Keep recursive scans inside the selected workspace** — Prune nested workspace boundaries from implicit file enumeration used by workspace tools. [type: bug] [source: remediate-20261113] | M | items/nested-workspace-recursive-scan.md |
 | `bom-mishandled-edit-paths` | Medium | — | **UTF-8 BOM files are mishandled by edit and write paths** — Round-trip BOM files byte-exactly: line-0 offsets shift by one (the BOM counts as character 0), and ruff format, docstring sync and CST apply drop the BOM. [type: bug] [source: remediate-20261117] | L | items/bom-mishandled-edit-paths.md |
 | `rope-timeout-zombie-concurrent-calls` | Medium | — | **A timed-out rope call overlaps the next call** — the abandoned worker (lease held, ADR 0013) keeps running while the next call uses the same non-thread-safe project: serialize per backend. [type: bug] [source: remediate-20261117] | M | items/rope-timeout-zombie-concurrent-calls.md |
 | `worktree-tests-import-primary-checkout` | Medium | — | **Worktree tests import the primary checkout's code** — the editable install points at the primary src, so lane tests need PYTHONPATH=<worktree>/src; pin the package to the tree under test and fail when it imports elsewhere. [type: bug] [source: remediate-20261117] | M | items/worktree-tests-import-primary-checkout.md |
