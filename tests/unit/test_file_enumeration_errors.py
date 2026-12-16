@@ -1,10 +1,12 @@
-"""A failed directory enumeration must be visible at each workspace scan boundary."""
+"""Filesystem scan failures must be visible at each workspace scan boundary."""
 
 from __future__ import annotations
 
 import errno
 import os
-from collections.abc import Awaitable, Callable
+import re
+import stat
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +81,215 @@ def denied_walk(monkeypatch: pytest.MonkeyPatch) -> DeniedWalk:
         monkeypatch.setattr(os, "scandir", scandir)
 
     return attempted, install
+
+
+def _unavailable_stat(
+    monkeypatch: pytest.MonkeyPatch, target: Path, error: OSError
+) -> set[Path]:
+    """Fail the raising lookup and mirror the legacy Windows predicate result."""
+    original_stat = Path.stat
+    attempted: set[Path] = set()
+
+    def check_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == target:
+            attempted.add(path)
+            raise error
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    def predicate(original: Callable[..., bool]) -> Callable[..., bool]:
+        def check(path: object) -> bool:
+            if isinstance(path, Path) and path == target:
+                attempted.add(path)
+                return False
+            return original(path)
+
+        return check
+
+    monkeypatch.setattr(Path, "stat", check_stat)
+    for name in ("exists", "isdir", "isfile"):
+        monkeypatch.setattr(os.path, name, predicate(getattr(os.path, name)))
+    return attempted
+
+
+@pytest.mark.parametrize("kind", ["directory", "python_file"])
+async def test_entry_metadata_errors_reach_partial_and_strict_scans(
+    workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    target = workspace.denied
+    # A readable nested workspace must still be scanned.
+    (workspace.source.parent / "pyproject.toml").write_text("[project]\nname = 'nested'\n", encoding="utf-8")
+    if kind == "directory":
+        original_scandir = os.scandir
+
+        def scandir(path: Path | str) -> object:
+            if Path(path) != workspace.root:
+                return original_scandir(path)
+            with original_scandir(path) as entries:
+                wrapped = [
+                    SimpleNamespace(
+                        name=entry.name,
+                        is_dir=MagicMock(side_effect=PermissionError(errno.EACCES, _PRIVATE_PAYLOAD)),
+                    )
+                    if entry.name == target.name else entry
+                    for entry in entries
+                ]
+            return nullcontext(iter(wrapped))
+
+        monkeypatch.setattr(os, "scandir", scandir)
+    else:
+        target = workspace.denied / "hidden.py"
+        _unavailable_stat(monkeypatch, target, PermissionError(errno.EACCES, _PRIVATE_PAYLOAD))
+
+    config = make_config(workspace.root)
+    partial = await metrics.get_module_dependencies(config)
+    assert partial.modules == [str(workspace.source)]
+    assert partial.scan_failures == [
+        ScanFailure(file_path=str(target), phase="enumerate", error_type="PermissionError")
+    ]
+
+    pyright = AsyncMock()
+    with pytest.raises(BackendError, match=r"enumerate.*PermissionError") as raised:
+        await navigation.get_symbol_outline(pyright, config)
+
+    assert _PRIVATE_PAYLOAD not in str(raised.value)
+    pyright.get_document_symbols.assert_not_awaited()
+
+
+async def test_entry_metadata_keeps_entries_yielded_before_iterator_failure(
+    workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    direct = workspace.root / "direct.py"
+    direct.write_text("pass\n", encoding="utf-8")
+    original_scandir = os.scandir
+
+    def scandir(path: Path | str) -> object:
+        if Path(path) != workspace.root:
+            return original_scandir(path)
+        with original_scandir(path) as entries:
+            by_name = {entry.name: entry for entry in entries}
+
+        def fail_midstream() -> Iterator[os.DirEntry[str]]:
+            yield by_name[direct.name]
+            yield by_name[workspace.source.parent.name]
+            raise PermissionError(errno.EACCES, _PRIVATE_PAYLOAD)
+
+        return nullcontext(fail_midstream())
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    result = await metrics.get_module_dependencies(make_config(workspace.root))
+
+    assert result.modules == [str(path) for path in sorted([direct, workspace.source])]
+    assert result.scan_failures == [
+        ScanFailure(file_path=str(workspace.root), phase="enumerate", error_type="PermissionError")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "failure_type"),
+    [("denied", "PermissionError"), ("vanished", "FileNotFoundError"), ("symlink", None)],
+)
+async def test_entry_metadata_rechecks_queued_directory_before_descending(
+    workspace: WorkspaceScan, denied_walk: DeniedWalk, monkeypatch: pytest.MonkeyPatch,
+    change: str, failure_type: str | None,
+) -> None:
+    attempted, track = denied_walk
+    track()
+    original_lstat = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        if path != workspace.denied:
+            return original_lstat(path)
+        # Initial classification still sees a real directory. Only descent sees the change.
+        if change == "denied":
+            raise PermissionError(errno.EACCES, _PRIVATE_PAYLOAD)
+        if change == "vanished":
+            raise FileNotFoundError(errno.ENOENT, _PRIVATE_PAYLOAD)
+        metadata = original_lstat(path)
+        return os.stat_result((stat.S_IFLNK, *metadata[1:]))
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    missing = workspace.root / "vanished.py"
+    missing.touch()
+    _unavailable_stat(monkeypatch, missing, FileNotFoundError(errno.ENOENT, _PRIVATE_PAYLOAD))
+
+    result = await metrics.get_module_dependencies(make_config(workspace.root))
+
+    assert result.modules == [str(workspace.source)]
+    assert workspace.denied not in attempted
+    assert result.scan_failures == (
+        [ScanFailure(file_path=str(workspace.denied), phase="enumerate", error_type=failure_type)]
+        if failure_type else []
+    )
+
+
+@pytest.mark.parametrize("scope", ["single", "batch", "directory"])
+@pytest.mark.parametrize("state", ["denied", "missing", "wrong_kind"])
+@pytest.mark.parametrize("tool_name", ["search", "outline"])
+async def test_target_metadata_at_search_and_outline_tool_boundaries(
+    workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    scope: str, state: str, tool_name: str,
+) -> None:
+    pyright = AsyncMock()
+    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_references.return_value = []
+    registry = MagicMock()
+    registry.resolve_workspace_root.return_value = workspace.root
+    registry.get_backends = AsyncMock(return_value=WorkspaceBackends(
+        config=make_config(workspace.root), pyright=pyright, jedi=MagicMock(), rope=MagicMock()
+    ))
+    context = SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context=MultiWorkspaceContext(registry, cli_workspace_root=None))
+    )
+
+    target = workspace.denied if scope == "directory" else workspace.denied / "hidden.py"
+    error_type = "PermissionError"
+    attempted: set[Path] = set()
+    if state == "denied":
+        attempted = _unavailable_stat(monkeypatch, target, PermissionError(errno.EACCES, _PRIVATE_PAYLOAD))
+    elif state == "missing":
+        target = workspace.root / "does_not_exist"
+        error_type = "FileNotFoundError"
+    elif scope == "directory":
+        target = workspace.source
+        error_type = "NotADirectoryError"
+    else:
+        target = workspace.denied
+        error_type = "IsADirectoryError"
+
+    args: dict[str, str | list[str]]
+    if scope == "directory":
+        args = {"directory": str(target)}
+        input_message = f"{target} is not an existing directory (parameter: directory)"
+    elif scope == "batch":
+        args = {"file_paths": [str(workspace.source), str(target)]}
+        input_message = f"file_paths is not an existing file: {target}"
+    else:
+        args = {"file_path": str(target)}
+        input_message = f"file_path is not an existing file: {target}"
+
+    if tool_name == "search":
+        search_result = await tool_error_boundary(tool_registry.dead_code_detection)(
+            context, **args, exclude_test_files=False
+        )
+        assert search_result.scan_failures == [
+            ScanFailure(file_path=str(target), phase="resolve", error_type=error_type)
+        ]
+        assert {item.name for item in search_result.items} == ({"Widget", "x"} if scope == "batch" else set())
+    else:
+        expected = (
+            r"^\[BACKEND\].*Failure ID: [a-f0-9]{12}\.$" if state == "denied"
+            else re.escape(f"[INVALID_INPUT] {input_message}")
+        )
+        with pytest.raises(ToolError, match=expected) as raised:
+            await tool_error_boundary(tool_registry.get_symbol_outline)(context, **args)
+        pyright.get_document_symbols.assert_not_awaited()
+        assert _PRIVATE_PAYLOAD not in str(raised.value)
+        assert _PRIVATE_PAYLOAD not in caplog.text
+
+    registry.get_backends.assert_awaited_once_with(str(workspace.source if scope == "batch" else target))
+    if state == "denied":
+        assert attempted == {target}
 
 
 @pytest.mark.parametrize("during_iteration", [False, True], ids=["open", "iterate"])

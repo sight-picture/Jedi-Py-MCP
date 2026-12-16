@@ -1,0 +1,1 @@
+- **Fixed:** Report filesystem metadata failures during Python file discovery and search or outline target validation.

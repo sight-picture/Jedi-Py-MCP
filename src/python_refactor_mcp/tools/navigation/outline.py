@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import re
+import stat
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
@@ -16,7 +17,7 @@ from python_refactor_mcp.models import (
     SymbolOutlineItem,
     SymbolOutlineResult,
 )
-from python_refactor_mcp.util.file_filter import python_files
+from python_refactor_mcp.util.file_filter import python_files, scan_path_kind
 from python_refactor_mcp.util.shared import apply_limit as _apply_limit
 
 from ._protocols import PyrightNavigationBackend
@@ -169,10 +170,18 @@ def _ast_folding_ranges(file_path: str) -> list[FoldingRange]:
     return ranges
 
 
+def _outline_path_kind(path: Path, parameter: str) -> int | None:
+    """Treat an unexpected metadata failure as a backend failure."""
+    try:
+        return scan_path_kind(path)
+    except OSError as error:
+        raise BackendError(f"Could not inspect outline target ({parameter}): {type(error).__name__}.") from error
+
+
 def _require_file(parameter: str, raw_path: str) -> Path:
     """Resolve an explicitly requested outline file or reject it as caller input."""
     path = Path(raw_path).resolve()
-    if not path.is_file():
+    if _outline_path_kind(path, parameter) != stat.S_IFREG:
         raise ToolInputError(f"{parameter} is not an existing file: {raw_path}")
     return path
 
@@ -206,7 +215,7 @@ async def get_symbol_outline(
         candidate_files = [_require_file("file_path", file_path)]
     elif directory:
         scan_root = Path(directory).resolve()
-        if not scan_root.is_dir():
+        if _outline_path_kind(scan_root, "directory") != stat.S_IFDIR:
             raise ToolInputError(f"{directory} is not an existing directory (parameter: directory)")
 
     normalized_kinds = {kind.strip().lower() for kind in kind_filter} if kind_filter else None
