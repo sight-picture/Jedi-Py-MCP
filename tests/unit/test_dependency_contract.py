@@ -19,7 +19,9 @@ def test_mcp_dependency_targets_current_major_version() -> None:
         if Requirement(raw).name == "mcp"
     )
 
-    assert mcp_requirement.specifier.contains("2.1")
+    assert mcp_requirement.specifier.contains("2.2")
+    # Releases below 2.2 carry published security advisories.
+    assert not mcp_requirement.specifier.contains("2.1")
     assert not mcp_requirement.specifier.contains("3.0")
 
 
