@@ -237,7 +237,12 @@ class LSPClient:
         if isinstance(method_value, str) and id_value is not None:
             if isinstance(id_value, str) or (isinstance(id_value, int) and not isinstance(id_value, bool)):
                 _LOGGER.debug("Responding to server request: %s (id=%s)", method_value, id_value)
-                await self._respond(id_value, result=None)
+                result: JSONValue = None
+                if method_value == "workspace/configuration":
+                    configuration_params = message.get("params")
+                    items = configuration_params.get("items") if isinstance(configuration_params, dict) else None
+                    result = [None for _ in items] if isinstance(items, list) else []
+                await self._respond(id_value, result=result)
             else:
                 # LSP ids are integer | string. A malformed id cannot be echoed back, and an
                 # invalid-request error needs a null id the server cannot correlate, so drop it.
