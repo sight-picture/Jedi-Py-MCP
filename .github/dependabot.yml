@@ -1,0 +1,13 @@
+# Keeps pinned workflow and composite-action versions current. The uv ecosystem is not listed:
+# Dependabot rejects the exact `required-version` uv pin in pyproject.toml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup-python-env
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
