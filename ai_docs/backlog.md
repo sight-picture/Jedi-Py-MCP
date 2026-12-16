@@ -63,6 +63,7 @@
 | `sanctioned-roots-workspace-selection` | Medium | sanctioned-roots-multi-project-rename | **Workspace selection inside sanctioned roots, validate-then-select order (piece C)** — Select workspaces only inside sanctioned roots, bound the marker walk, reorder the boundary (params, roots, then select), handle startup and server_status. [type: bug] [source: remediate-20261117] | L | items/sanctioned-roots-workspace-selection.md |
 | `python-scan-metadata-errors` | Medium | — | **Report filesystem metadata failures in Python scans** — Preserve entry classification and stat failures through the existing scan error channel. [type: bug] [source: remediate-20261204] | M | items/python-scan-metadata-errors.md |
 | `generated-output-inventory-errors` | Medium | — | **Detect incomplete generated-output inventories** — Require typed failure for denied subtrees before stub publication or Rope split inventory validation. [type: bug] [source: remediate-20261204] | M | items/generated-output-inventory-errors.md |
+| `dependabot-python-changelog` | Medium | — | **Supply release notes for automated Python updates** — Provide a valid maintenance fragment for grouped Dependabot uv PRs while preserving the material-change gate. [type: bug] [source: remediate-20261216] | M | items/dependabot-python-changelog.md |
 
 ## Low
 
