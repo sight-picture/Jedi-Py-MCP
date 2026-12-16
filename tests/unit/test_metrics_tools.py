@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -126,7 +126,10 @@ async def test_coupling_metrics_preserve_dependency_scan_failures(tmp_path: Path
 async def test_test_coverage_map_reports_unparseable_file(tmp_path: Path) -> None:
     invalid = _invalid_module(tmp_path)
 
-    result = await get_test_coverage_map(AsyncMock(), file_path=str(invalid))
+    pyright = AsyncMock()
+    pyright.workspace_root = tmp_path
+
+    result = await get_test_coverage_map(pyright, file_path=str(invalid))
 
     assert result.entries == []
     _assert_parse_failure(result, invalid)
@@ -139,6 +142,7 @@ async def test_test_coverage_map_reports_reference_failure_without_false_uncover
     source = tmp_path / "source.py"
     source.write_text("def public_api():\n    return 1\n", encoding="utf-8")
     pyright = AsyncMock()
+    pyright.workspace_root = tmp_path
     pyright.get_references.side_effect = RuntimeError("sensitive backend detail")
 
     result = await get_test_coverage_map(pyright, file_path=str(source))
@@ -420,7 +424,7 @@ async def test_test_coverage_map_classifies_references_by_workspace_relative_tes
     workspace = tmp_path / "tests" / "proj"
     source = workspace / "src" / "api.py"
     source.parent.mkdir(parents=True)
-    source.write_text("def public_api():\n    return 1\n", encoding="utf-8")
+    source.write_text("def public_api():\n    return 1\n\ndef other_api():\n    return 2\n", encoding="utf-8")
     refs = [
         workspace / "src" / "latest.py",
         workspace / "src" / "user.py",
@@ -431,12 +435,17 @@ async def test_test_coverage_map_classifies_references_by_workspace_relative_tes
     pyright.workspace_root = workspace
     pyright.get_references.return_value = [_reference(path) for path in refs]
 
-    result = await get_test_coverage_map(pyright, file_path=str(source))
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=type(tmp_path).resolve) as resolve:
+        result = await get_test_coverage_map(pyright, file_path=str(source))
+        root_resolves = resolve.call_args_list.count(call(workspace))
 
-    assert result.entries[0].test_references == sorted(
-        [str(workspace / "tests" / "helpers.py"), str(workspace / "src" / "test_api.py")]
-    )
-    assert result.entries[0].covered is True
+    expected_refs = sorted([str(workspace / "tests" / "helpers.py"), str(workspace / "src" / "test_api.py")])
+    assert [(entry.symbol_name, entry.test_references, entry.covered) for entry in result.entries] == [
+        ("public_api", expected_refs, True),
+        ("other_api", expected_refs, True),
+    ]
+    assert result.covered_count == result.total_symbols == 2
+    assert root_resolves == 1
 
 
 @pytest.mark.asyncio

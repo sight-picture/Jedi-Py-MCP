@@ -1,0 +1,1 @@
+- **Changed:** Search scans, test coverage mapping, and test impact selection resolve the test-filter root once per sweep, avoiding repeated filesystem work while preserving test classification.
