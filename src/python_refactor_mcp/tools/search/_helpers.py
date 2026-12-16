@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +20,7 @@ from python_refactor_mcp.models import (
     ScanFailure,
     SymbolInfo,
 )
-from python_refactor_mcp.util.file_filter import is_test_file, python_files
+from python_refactor_mcp.util.file_filter import is_test_file, python_files, scan_path_kind
 
 DIAGNOSTIC_TAG_UNNECESSARY = 1
 
@@ -134,9 +135,16 @@ class ResolvedTargets:
     failures: list[ScanFailure]
 
 
-def _resolve_failure(path: Path, wrong_kind_error: str) -> ScanFailure:
-    """Describe a requested scan scope that does not exist or is the wrong kind of entry."""
-    error_type = wrong_kind_error if path.exists() else "FileNotFoundError"
+def _target_failure(path: Path, expected_kind: int, wrong_kind_error: str) -> ScanFailure | None:
+    """Describe a requested scan scope whose metadata is unavailable or invalid."""
+    try:
+        kind = scan_path_kind(path)
+    except OSError as error:
+        error_type = type(error).__name__
+    else:
+        if kind == expected_kind:
+            return None
+        error_type = "FileNotFoundError" if kind is None else wrong_kind_error
     return ScanFailure(file_path=str(path), phase="resolve", error_type=error_type)
 
 
@@ -149,27 +157,36 @@ def resolve_target_files(
 ) -> ResolvedTargets:
     """Resolve the stable file set shared by workspace search scans.
 
-    A missing ``directory`` or explicit file is returned as a ``phase="resolve"``
-    failure so callers never report a nonexistent scope as a clean empty scan.
+    Missing, wrong-kind and uninspectable targets produce ``phase="resolve"``
+    failures so callers can distinguish incomplete scans from empty ones.
     """
     if file_path is not None and file_paths is not None:
         raise ToolInputError("file_path and file_paths are mutually exclusive (parameters: file_path, file_paths)")
     effective_root = Path(directory).resolve() if directory else config.workspace_root
-    failures: list[ScanFailure] = []
     if file_paths is not None:
         requested = [Path(path).resolve() for path in file_paths]
     elif file_path is not None:
         requested = [Path(file_path).resolve()]
     else:
-        if not effective_root.is_dir():
-            return ResolvedTargets(files=[], failures=[_resolve_failure(effective_root, "NotADirectoryError")])
+        failure = _target_failure(effective_root, stat.S_IFDIR, "NotADirectoryError")
+        if failure is not None:
+            return ResolvedTargets(files=[], failures=[failure])
         scan = python_files(effective_root)
-        requested = scan.files
-        failures.extend(scan.failures)
-    if exclude_test_files:
-        requested = [path for path in requested if not is_test_file(path, effective_root)]
-    files = [path for path in requested if path.is_file()]
-    failures.extend(_resolve_failure(path, "IsADirectoryError") for path in requested if not path.is_file())
+        discovered_files = [
+            path for path in scan.files if not exclude_test_files or not is_test_file(path, effective_root)
+        ]
+        return ResolvedTargets(files=discovered_files, failures=scan.failures)
+
+    files: list[Path] = []
+    failures: list[ScanFailure] = []
+    for path in requested:
+        if exclude_test_files and is_test_file(path, effective_root):
+            continue
+        failure = _target_failure(path, stat.S_IFREG, "IsADirectoryError")
+        if failure is None:
+            files.append(path)
+        else:
+            failures.append(failure)
     return ResolvedTargets(files=files, failures=failures)
 
 

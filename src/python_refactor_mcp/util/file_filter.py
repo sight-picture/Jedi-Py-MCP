@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,7 +30,7 @@ DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class PythonFileScan:
-    """Files found during a workspace walk and the directories it could not enumerate."""
+    """Files found during a workspace walk and the entries it could not inspect."""
 
     files: list[Path]
     failures: list[ScanFailure]
@@ -38,8 +39,20 @@ class PythonFileScan:
         """Reject partial discovery when the caller requires a complete file set."""
         if self.failures:
             error_types = ", ".join(failure.error_type for failure in self.failures[:3])
-            raise error_cls(f"Could not enumerate {len(self.failures)} directory(s): {error_types}.")
+            raise error_cls(f"Could not enumerate {len(self.failures)} scan path(s): {error_types}.")
         return self.files
+
+
+def scan_path_kind(path: Path) -> int | None:
+    """Return the stat file type, or None if the path cannot name an existing entry."""
+    try:
+        return stat.S_IFMT(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return None
+    except OSError as error:
+        if getattr(error, "winerror", None) == 123:  # ERROR_INVALID_NAME
+            return None
+        raise
 
 
 def python_files(
@@ -48,26 +61,39 @@ def python_files(
 ) -> PythonFileScan:
     """Find Python files and enumeration failures below *root* in stable order.
 
-    Uses ``os.walk`` with top-down pruning so excluded subtrees are never
-    entered.  Falls back to ``DEFAULT_EXCLUDE_DIRS`` when *exclude_dirs* is
-    ``None``.
+    Prune excluded subtrees before descent, using ``DEFAULT_EXCLUDE_DIRS``
+    when *exclude_dirs* is ``None``.
     """
     effective = exclude_dirs if exclude_dirs is not None else DEFAULT_EXCLUDE_DIRS
     results: list[Path] = []
     failures: list[ScanFailure] = []
 
-    def record_error(error: OSError) -> None:
-        directory = os.fsdecode(error.filename) if error.filename is not None else str(root)
-        failures.append(ScanFailure(file_path=directory, phase="enumerate", error_type=type(error).__name__))
+    def record_error(path: Path, error: OSError) -> None:
+        failures.append(ScanFailure(file_path=str(path), phase="enumerate", error_type=type(error).__name__))
 
-    for dirpath, dirnames, filenames in os.walk(root, onerror=record_error):
-        # Prune excluded directories in-place so os.walk skips them.
-        dirnames[:] = [d for d in dirnames if d not in effective]
-        for filename in filenames:
-            if filename.endswith(".py"):
-                full_path = Path(dirpath) / filename
-                if full_path.is_file():
-                    results.append(full_path)
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        children: list[Path] = []
+        try:
+            # The caller can select a linked root. For queued children, recheck
+            # for symlinks at descent because the entry may have changed.
+            if directory != root and stat.S_ISLNK(directory.lstat().st_mode):
+                continue
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    path = directory / entry.name
+                    try:
+                        if entry.is_dir():
+                            if entry.name not in effective:
+                                children.append(path)
+                        elif entry.name.endswith(".py") and scan_path_kind(path) == stat.S_IFREG:
+                            results.append(path)
+                    except OSError as error:
+                        record_error(path, error)
+        except OSError as error:
+            record_error(directory, error)
+        pending.extend(reversed(children))
     return PythonFileScan(
         files=sorted(results),
         failures=sorted(failures, key=lambda failure: (failure.file_path, failure.error_type)),
