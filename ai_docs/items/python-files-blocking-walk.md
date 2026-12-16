@@ -4,8 +4,8 @@
 
 ## Anchors
 
-- `src/python_refactor_mcp/util/file_filter.py:26`
-- `src/python_refactor_mcp/tools/search/_helpers.py:104`
+- `src/python_refactor_mcp/util/file_filter.py`
+- `src/python_refactor_mcp/tools/search/_helpers.py`
 
 ## Acceptance
 
