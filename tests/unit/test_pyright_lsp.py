@@ -366,7 +366,14 @@ async def test_call_hierarchy_mapping_uses_incoming_and_outgoing_payloads(tmp_pa
                                 "end": {"line": 1, "character": 6},
                             },
                         }
-                    }
+                    },
+                    {
+                        "from": {
+                            "name": "caller_without_range",
+                            "kind": 12,
+                            "uri": path_to_uri(str(tmp_path / "a.py")),
+                        }
+                    },
                 ],
             },
             "callHierarchy/outgoingCalls": {
@@ -401,6 +408,8 @@ async def test_call_hierarchy_mapping_uses_incoming_and_outgoing_payloads(tmp_pa
     outgoing = await backend.get_outgoing_calls(item)
 
     assert incoming and incoming[0].name == "caller"
+    assert incoming[1].name == "caller_without_range"
+    assert incoming[1].range == Range(start=Position(line=0, character=0), end=Position(line=0, character=0))
     assert outgoing and outgoing[0].name == "callee"
 
 
@@ -430,7 +439,17 @@ async def test_document_symbol_mapping_returns_outline_items(tmp_path: Path) -> 
                         "kind": 12,
                         "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 0}},
                         "selectionRange": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}},
-                    }
+                    },
+                    {
+                        "name": "incomplete",
+                        "kind": 12,
+                        "range": {"end": {"line": 3, "character": 5}},
+                    },
+                    {
+                        "name": "needs_coordinate_defaults",
+                        "kind": 12,
+                        "range": {"start": {"line": 2.9}, "end": {"line": 4, "character": 7}},
+                    },
                 ],
             }
         }
@@ -439,8 +458,12 @@ async def test_document_symbol_mapping_returns_outline_items(tmp_path: Path) -> 
 
     result = await backend.get_document_symbols(str(sample))
 
-    assert len(result) == 1
-    assert result[0].name == "f"
+    assert [item.name for item in result] == ["f", "incomplete", "needs_coordinate_defaults"]
+    assert [item.range for item in result] == [
+        Range(start=Position(line=0, character=0), end=Position(line=1, character=0)),
+        Range(start=Position(line=0, character=0), end=Position(line=0, character=0)),
+        Range(start=Position(line=2, character=0), end=Position(line=4, character=7)),
+    ]
 
 
 @pytest.mark.asyncio
@@ -1579,6 +1602,10 @@ async def test_get_diagnostics_request_timeout_is_backend_error(tmp_path: Path) 
         {"kind": "full", "items": [{
             "message": "invalid coordinate",
             "range": {"start": {"line": float("inf"), "character": 0}, "end": {"line": 1, "character": 0}},
+        }]},
+        {"kind": "full", "items": [{
+            "message": "boolean coordinate",
+            "range": {"start": {"line": True, "character": 0}, "end": {"line": 1, "character": 0}},
         }]},
     ],
 )
