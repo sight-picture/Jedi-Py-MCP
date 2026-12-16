@@ -44,6 +44,7 @@
 
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
+| `rope-multi-project-history-loses-root` | Critical | — | **Preserve project identity in Rope undo** — Prevent restart from redirecting multi-project rename undo to unrelated primary files. [type: bug] [source: remediate-20261216] | S | items/rope-multi-project-history-loses-root.md |
 
 ## High
 

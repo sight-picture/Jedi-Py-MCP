@@ -149,29 +149,84 @@ def _client_with_fake_stdin() -> tuple[LSPClientHarness, MagicMock]:
 
 
 @pytest.mark.asyncio
-async def test_server_request_sharing_pending_id_is_answered() -> None:
-    """A server request whose id equals a pending client id is answered, not taken as the response."""
+@pytest.mark.parametrize(
+    ("request_fields", "expected_result"),
+    [
+        pytest.param(
+            {
+                "params": {
+                    "items": [
+                        {"section": "python", "scopeUri": "file:///workspace/one.py"},
+                        {"section": "python.analysis", "scopeUri": "file:///workspace/two.py"},
+                        {"section": "pyright", "scopeUri": "file:///workspace/three.py"},
+                    ]
+                }
+            },
+            [None, None, None],
+            id="multiple-items",
+        ),
+        pytest.param({"params": {"items": [{"section": "python"}]}}, [None], id="one-item"),
+        pytest.param({"params": {"items": []}}, [], id="empty-items"),
+        pytest.param({"params": {}}, [], id="missing-items"),
+        pytest.param({"params": {"items": "python"}}, [], id="string-items"),
+        pytest.param({"params": {"items": {"section": "python"}}}, [], id="object-items"),
+        pytest.param({}, [], id="missing-params"),
+        pytest.param({"params": ["python"]}, [], id="non-object-params"),
+    ],
+)
+async def test_server_request_sharing_pending_id_is_answered(
+    request_fields: JSONDict,
+    expected_result: list[JSONValue],
+) -> None:
+    """Answer configuration requests without disturbing pending client requests or notifications."""
     client, process = _client_with_fake_stdin()
     future: asyncio.Future[JSONDict] = asyncio.get_running_loop().create_future()
     client.add_pending_future(7, future)
+    received: list[JSONDict] = []
 
-    await client.route_message({"jsonrpc": "2.0", "id": 7, "method": "workspace/configuration", "params": {}})
+    async def _handler(params: JSONDict) -> None:
+        received.append(params)
+
+    client.register_notification_handler("textDocument/publishDiagnostics", _handler)
+    await client.route_message(
+        {"jsonrpc": "2.0", "id": 7, "method": "workspace/configuration", **request_fields}
+    )
 
     assert not future.done()
     assert client.pending_count() == 1
-    assert _written_responses(process) == [{"jsonrpc": "2.0", "id": 7, "result": None}]
+    expected_response = [{"jsonrpc": "2.0", "id": 7, "result": expected_result}]
+    assert _written_responses(process) == expected_response
 
-    await client.route_message({"jsonrpc": "2.0", "id": 7, "result": {"ok": True}})
-    assert (await future)["result"] == {"ok": True}
+    diagnostics: JSONDict = {"uri": "file:///workspace/one.py", "diagnostics": []}
+    await client.route_message(
+        {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": diagnostics}
+    )
+    assert received == [diagnostics]
+    assert _written_responses(process) == expected_response
+
+    response: JSONDict = {"jsonrpc": "2.0", "id": 7, "result": {"ok": True}}
+    await client.route_message(response)
+    assert future.done()
+    assert future.result() == response
+    assert client.pending_count() == 0
 
 
 @pytest.mark.asyncio
-async def test_server_request_with_non_numeric_string_id_is_answered() -> None:
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        pytest.param("window/workDoneProgress/create", {"token": "indexing"}, id="progress"),
+        pytest.param(
+            "client/registerCapability",
+            {"registrations": [{"id": "watched-files", "method": "workspace/didChangeWatchedFiles"}]},
+            id="capability-registration",
+        ),
+    ],
+)
+async def test_server_request_with_non_numeric_string_id_is_answered(method: str, params: JSONDict) -> None:
     """A server request whose id is not a numeric key still gets its response."""
     client, process = _client_with_fake_stdin()
-
-    await client.route_message({"jsonrpc": "2.0", "id": "req-1", "method": "window/workDoneProgress/create"})
-
+    await client.route_message({"jsonrpc": "2.0", "id": "req-1", "method": method, "params": params})
     assert _written_responses(process) == [{"jsonrpc": "2.0", "id": "req-1", "result": None}]
 
 

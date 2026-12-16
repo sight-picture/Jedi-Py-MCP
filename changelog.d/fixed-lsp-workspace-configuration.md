@@ -1,0 +1,1 @@
+- **Fixed:** LSP workspace configuration requests now receive one null result per requested item, or an empty array when the item list is missing or invalid.
