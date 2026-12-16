@@ -1,0 +1,1 @@
+- **Maintenance:** Refresh locked Python dependencies, including Pydantic, Jedi, and Rope, and update the development tools for type checking, linting, testing, and Windows packaging.

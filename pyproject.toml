@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "Jedi-Py-MCP Contributors" }]
 dependencies = [
   "httpx2>=2.12,<3",
-  "mcp>=2.1,<3",
+  "mcp>=2.2,<3",
   "pydantic>=2.13",
   "jedi>=0.20",
   "rope>=1.14",
@@ -69,4 +69,4 @@ packages = ["python_refactor_mcp"]
 exclude = ["tests/.*", "build/.*", "dist/.*"]
 
 [tool.uv]
-required-version = "==0.11.1"
+required-version = "==0.13.7"

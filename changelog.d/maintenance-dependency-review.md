@@ -1,0 +1,1 @@
+- **Maintenance:** Pull requests now run GitHub dependency review, and Dependabot keeps pinned workflow actions current.

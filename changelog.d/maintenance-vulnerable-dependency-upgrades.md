@@ -1,0 +1,1 @@
+- **Maintenance:** Upgraded locked dependencies with published vulnerability advisories, raised the `mcp` floor to 2.2, and moved the required uv version to 0.13.7 so Dependabot can update the lock.
