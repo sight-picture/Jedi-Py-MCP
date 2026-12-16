@@ -26,7 +26,7 @@ from rope.base.change import (  # type: ignore[import-untyped]
 )
 from rope.base.exceptions import RefactoringError as RopeRefactoringError  # type: ignore[import-untyped]
 from rope.base.project import Project  # type: ignore[import-untyped]
-from rope.base.resources import Resource  # type: ignore[import-untyped]
+from rope.base.resources import File, Resource  # type: ignore[import-untyped]
 from rope.contrib import generate as rope_generate  # type: ignore[import-untyped]
 from rope.contrib.autoimport.sqlite import AutoImport  # type: ignore[import-untyped]
 from rope.contrib.finderrors import find_errors as _rope_find_errors  # type: ignore[import-untyped]
@@ -437,6 +437,8 @@ def _workspace_sources(project: Project) -> list[tuple[str, str]]:
     """``(workspace-relative path, text)`` of every Python file rope searches; unreadable files are skipped."""
     sources: list[tuple[str, str]] = []
     for resource in project.get_python_files():
+        if not isinstance(resource, File):
+            continue
         try:
             sources.append((resource.path, resource.read()))
         except (OSError, UnicodeError):
