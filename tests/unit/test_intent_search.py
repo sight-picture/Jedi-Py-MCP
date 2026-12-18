@@ -500,6 +500,8 @@ async def test_abandoned_queued_scan_never_opens_handles(monkeypatch):
 
 @pytest.mark.parametrize("transport_failure", [False, True])
 async def test_verified_root_pin_releases_after_call_result(source, monkeypatch, transport_failure):
+    loop = asyncio.get_running_loop()
+    pin_closed = asyncio.Event()
     api = native._native()
     close = api.close
     collect = intent.collect_candidates
@@ -513,7 +515,10 @@ async def test_verified_root_pin_releases_after_call_result(source, monkeypatch,
 
     def track_close(handle):
         closes.append(handle)
-        return close(handle)
+        result = close(handle)
+        if pins and handle == pins[0]:
+            loop.call_soon_threadsafe(pin_closed.set)
+        return result
 
     def handler(request):
         if transport_failure:
@@ -531,6 +536,9 @@ async def test_verified_root_pin_releases_after_call_result(source, monkeypatch,
         result = await intent.intent_search(source.parent, "workspace request", 1)
         assert result.model_status == "ranked"
     (pin,) = pins
+    # The freshness worker's callable owns a pin reference that the executor thread drops only after it has
+    # published the call result, so the close can trail the awaiter; wait for it as the abandonment tests do.
+    await asyncio.wait_for(pin_closed.wait(), 5)
     assert closes.count(pin) == 1
 
 
