@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from python_refactor_mcp.models import Location, ScanFailure, TestCoverageEntry, TestCoverageMap
-from python_refactor_mcp.util.file_filter import is_test_file
+from python_refactor_mcp.util.file_filter import is_test_file, resolve_test_filter_root
 from python_refactor_mcp.util.scan import parse_python_file
 
 
@@ -39,6 +39,7 @@ async def get_test_coverage_map(
 
     entries: list[TestCoverageEntry] = []
     scan_failures: list[ScanFailure] = []
+    resolved_test_root = resolve_test_filter_root(pyright.workspace_root)
     for path in paths:
         parsed, failure = parse_python_file(path)
         if parsed is None:
@@ -71,7 +72,7 @@ async def get_test_coverage_map(
 
             test_refs = sorted({
                 ref.file_path for ref in refs
-                if is_test_file(Path(ref.file_path), pyright.workspace_root)
+                if is_test_file(Path(ref.file_path), resolved_root=resolved_test_root)
             })
             entries.append(TestCoverageEntry(
                 symbol_name=name,
