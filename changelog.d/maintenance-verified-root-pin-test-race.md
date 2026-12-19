@@ -1,0 +1,1 @@
+- **Maintenance:** `test_verified_root_pin_releases_after_call_result` now waits for the pin-close event instead of asserting immediately, removing a race with the freshness worker thread.
