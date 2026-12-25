@@ -1,0 +1,1 @@
+- **Maintenance:** Update locked mypy to 2.5.0 and httpx2/httpcore2 to 2.18.1.
