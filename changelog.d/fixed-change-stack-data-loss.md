@@ -1,0 +1,1 @@
+- **Fixed:** `commit_change_stack` no longer rewrites files, so writes made after a stacked change survive; commit, rollback and a failed `refactor_transaction` are now complete past 32 changes and with no-op applies, moved files and a `refactor_transaction` inside the stack.

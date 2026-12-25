@@ -142,12 +142,12 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 
 | Tool | Purpose | Returns |
 |---|---|---|
-| `undo_refactoring` | Undo the last N refactoring operations via Rope history. | `RefactorResult` |
+| `undo_refactoring` | Undo the last N refactoring operations via Rope history; refused if files changed since, or past an open change stack. | `RefactorResult` |
 | `redo_refactoring` | Redo the last N undone refactoring operations. | `RefactorResult` |
 | `get_refactoring_history` | Return the current Rope refactoring history stack. | `list[HistoryEntry]` |
-| `begin_change_stack` | Start a Rope ChangeStack for grouping refactorings. | `str` |
-| `commit_change_stack` | Commit all changes in the current ChangeStack. | `RefactorResult` |
-| `rollback_change_stack` | Roll back all changes in the current ChangeStack. | `str` |
+| `begin_change_stack` | Start grouping refactorings; each still writes at once. | `str` |
+| `commit_change_stack` | Keep the stack's changes as one undo step; writes no file. | `RefactorResult` |
+| `rollback_change_stack` | Revert the stack's changes; refused if files changed outside them. | `str` |
 
 ## Composite and Utilities (11)
 
