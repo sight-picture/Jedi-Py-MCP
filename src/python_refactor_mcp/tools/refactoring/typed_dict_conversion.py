@@ -11,7 +11,6 @@ produced.
 from __future__ import annotations
 
 import ast
-import keyword
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -31,6 +30,7 @@ from python_refactor_mcp.util.cst_imports import (
     reserve_unique_binding,
     top_level_bindings,
 )
+from python_refactor_mcp.util.shared import validate_identifier
 
 from .helpers import post_apply_diagnostics
 
@@ -123,8 +123,9 @@ def _return_fields(
             if not isinstance(element, cst.DictElement):
                 raise BackendError("convert_to_typeddict does not support dictionary unpacking")
             name = _string_key(element.key)
-            if name is None or not name.isidentifier() or keyword.iskeyword(name):
+            if name is None:
                 raise BackendError("convert_to_typeddict requires unique string keys that are valid identifiers")
+            validate_identifier(name, "return dictionary key")
             if name in seen:
                 raise BackendError(f"Return dictionary contains duplicate key {name!r}")
             seen.add(name)
@@ -311,8 +312,7 @@ async def convert_to_typeddict(
     apply: bool = False,
 ) -> RefactorResult:
     """Convert consistent dict-literal returns to a generated ``TypedDict``."""
-    if not typed_dict_name.isidentifier() or keyword.iskeyword(typed_dict_name):
-        raise BackendError("typed_dict_name must be a valid non-keyword Python identifier")
+    validate_identifier(typed_dict_name, "typed_dict_name")
     source_snapshot = read_cst_source_snapshot(file_path)
     module = source_snapshot.module
     bindings = top_level_bindings(module)

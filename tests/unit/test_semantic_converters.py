@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import libcst as cst
 import pytest
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import TextEdit, TypeInfo
 from python_refactor_mcp.tools import refactoring
 from python_refactor_mcp.tools.refactoring import (
@@ -689,6 +689,28 @@ async def test_convert_to_typeddict_rejects_unsafe_shapes(
 
     assert target.read_text(encoding="utf-8") == source
     pyright.get_hover.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "typed_dict_name", "label"),
+    [
+        pytest.param("name", "\uff30ayload", "typed_dict_name", id="class-name"),
+        pytest.param("\uff58", "Payload", "return dictionary key", id="return-key"),
+    ],
+)
+async def test_convert_to_typeddict_rejects_non_nfkc_identifiers(
+    tmp_path: Path, key: str, typed_dict_name: str, label: str
+) -> None:
+    """``ast`` normalises identifiers to NFKC, so a non-normal name would be written under another spelling."""
+    target = tmp_path / "payloads.py"
+    source = f'def payload(name: str):\n    return {{"{key}": name}}\n'
+    target.write_text(source, encoding="utf-8")
+
+    with pytest.raises(ToolInputError, match=rf"is not NFKC-normalized.*\(parameter: {label}\)$"):
+        await refactoring.convert_to_typeddict(AsyncMock(), str(target), "payload", typed_dict_name)
+
+    assert target.read_text(encoding="utf-8") == source
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,1 @@
+- **Fixed:** The `change_signature` non-NFKC identifier error no longer ends with `(parameter: line)` (the cause is a workspace file, not an argument) and says rope fails only for a module it parses (signature-error-suffix-wording).
