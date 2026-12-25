@@ -35,6 +35,10 @@ from tests.helpers import make_config
 _STYLES = {"crlf": "\r\n", "cr": "\r"}
 
 
+def _unchanged(edits: list[TextEdit]) -> list[TextEdit]:
+    return edits
+
+
 def _edit(path: Path, start: tuple[int, int], end: tuple[int, int], text: str) -> TextEdit:
     return TextEdit(
         file_path=str(path),
@@ -239,8 +243,12 @@ async def test_change_signature_apply_keeps_line_endings(
     eol_dir.mkdir()
     (lf_dir / "m.py").write_bytes(source.encode())
     (eol_dir / "m.py").write_bytes(source.replace("\n", style).encode())
-    await _backend(lf_dir).change_signature(str(lf_dir / "m.py"), 0, 4, operations, apply=True)
-    result = await _backend(eol_dir).change_signature(str(eol_dir / "m.py"), 0, 4, operations, apply=True)
+    await _backend(lf_dir).change_signature(
+        str(lf_dir / "m.py"), 0, 4, operations, apply=True, correct_edits=_unchanged
+    )
+    result = await _backend(eol_dir).change_signature(
+        str(eol_dir / "m.py"), 0, 4, operations, apply=True, correct_edits=_unchanged
+    )
     assert result.applied is True
     lf_bytes = (lf_dir / "m.py").read_bytes()
     assert lf_bytes != source.encode()
@@ -251,7 +259,7 @@ async def test_change_signature_apply_keeps_line_endings(
 async def test_change_signature_apply_on_a_mixed_file_keeps_unchanged_lines(tmp_path: Path) -> None:
     module = tmp_path / "m.py"
     module.write_bytes(b"def f(a, b):\r\n    return a + b\n\n\nf(1, 2)\r\n")
-    await _backend(tmp_path).change_signature(str(module), 0, 4, _RENAME, apply=True)
+    await _backend(tmp_path).change_signature(str(module), 0, 4, _RENAME, apply=True, correct_edits=_unchanged)
     assert module.read_bytes() == b"def f(a, z):\r\n    return a + z\n\n\nf(1, 2)\r\n"
 
 
@@ -259,7 +267,9 @@ async def test_change_signature_apply_on_a_mixed_file_keeps_unchanged_lines(tmp_
 async def test_change_signature_apply_edits_other_files_keeping_their_endings(tmp_path: Path) -> None:
     (tmp_path / "m.py").write_bytes(b"def f(a, b):\r\n    return b\r\n")
     (tmp_path / "other.py").write_bytes(b"from m import f\r\n\r\nf(1, b=2)\r\n")
-    await _backend(tmp_path).change_signature(str(tmp_path / "m.py"), 0, 4, _RENAME, apply=True)
+    await _backend(tmp_path).change_signature(
+        str(tmp_path / "m.py"), 0, 4, _RENAME, apply=True, correct_edits=_unchanged
+    )
     assert (tmp_path / "m.py").read_bytes() == b"def f(a, z):\r\n    return z\r\n"
     assert (tmp_path / "other.py").read_bytes() == b"from m import f\r\n\r\nf(1, 2)\r\n"
 
@@ -268,7 +278,7 @@ def test_apply_edits_with_two_edits_in_one_file_keeps_crlf(tmp_path: Path) -> No
     target = tmp_path / "m.py"
     target.write_bytes(b"x = 1\r\ny = 2\r\n")
     backend = _backend(tmp_path)
-    changed = backend.apply_edits([_edit(target, (0, 4), (0, 5), "10"), _edit(target, (1, 4), (1, 5), "20")])
+    changed = backend._apply_edits([_edit(target, (0, 4), (0, 5), "10"), _edit(target, (1, 4), (1, 5), "20")])
     assert changed == [str(target), str(target)]
     assert target.read_bytes() == b"x = 10\r\ny = 20\r\n"
 
@@ -290,7 +300,7 @@ def test_apply_edits_rollback_restores_exact_bytes(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(rope_backend_module, "write_atomic", flaky)
     edits = [_edit(paths[0], (0, 4), (0, 5), "10"), _edit(paths[1], (0, 4), (0, 5), "20")]
     with pytest.raises(RopeError, match="disk full"):
-        _backend(tmp_path).apply_edits(edits)
+        _backend(tmp_path)._apply_edits(edits)
     assert [path.read_bytes() for path in paths] == originals
 
 
@@ -317,7 +327,7 @@ def test_apply_edits_rollback_continues_past_a_failed_restore(tmp_path: Path, mo
     monkeypatch.setattr(rope_backend_module, "write_bytes_atomic", fail_first_restore)
     edits = [_edit(path, (0, 4), (0, 5), "10") for path in paths]
     with pytest.raises(RopeError, match="disk full"):
-        _backend(tmp_path).apply_edits(edits)
+        _backend(tmp_path)._apply_edits(edits)
     assert paths[0].read_bytes() == b"x = 10\r\n"  # its restore failed
     assert paths[1].read_bytes() == b"x = 1\r\n"  # the loop went on
     assert paths[2].read_bytes() == b"x = 1\r\n"

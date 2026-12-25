@@ -433,7 +433,7 @@ async def test_abandoned_running_scan_owns_handles_until_worker_releases(source,
     scope = worker_lease_scope.set(lambda: retired.set)
     try:
         task = asyncio.create_task(
-            run_in_thread(scan, timeout=2, error_cls=intent.IntentSearchError, op_name="controlled scan")
+            run_in_thread(scan, timeout=2, error_cls=intent.IntentSearchError, op_name="controlled scan", executor=None)
         )
     finally:
         worker_lease_scope.reset(scope)
@@ -484,7 +484,13 @@ async def test_abandoned_queued_scan_never_opens_handles(monkeypatch):
             try:
                 await asyncio.wait_for(occupied.wait(), 5)
                 task = asyncio.create_task(
-                    run_in_thread(native._native, timeout=5, error_cls=intent.IntentSearchError, op_name="queued scan")
+                    run_in_thread(
+                        native._native,
+                        timeout=5,
+                        error_cls=intent.IntentSearchError,
+                        op_name="queued scan",
+                        executor=None,
+                    )
                 )
                 await asyncio.wait_for(borrowed.wait(), 5)
                 task.cancel()

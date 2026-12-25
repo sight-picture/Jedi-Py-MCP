@@ -26,7 +26,7 @@ async def test_returns_work_result() -> None:
         return 42
 
     result = await run_in_thread(
-        _work, timeout=5.0, error_cls=RopeError, op_name="rope.happy", logger=None,
+        _work, timeout=5.0, error_cls=RopeError, op_name="rope.happy", executor=None, logger=None,
     )
 
     assert result == 42
@@ -41,7 +41,7 @@ async def test_generic_exception_reraised_as_error_cls() -> None:
 
     with pytest.raises(RopeError) as exc_info:
         await run_in_thread(
-            _work, timeout=5.0, error_cls=RopeError, op_name="rope.boom", logger=None,
+            _work, timeout=5.0, error_cls=RopeError, op_name="rope.boom", executor=None, logger=None,
         )
 
     assert "rope.boom failed" in str(exc_info.value)
@@ -58,7 +58,7 @@ async def test_tool_input_error_propagates_unwrapped() -> None:
 
     with pytest.raises(ToolInputError) as exc_info:
         await run_in_thread(
-            _work, timeout=5.0, error_cls=RopeError, op_name="rope.input", logger=None,
+            _work, timeout=5.0, error_cls=RopeError, op_name="rope.input", executor=None, logger=None,
         )
 
     assert not isinstance(exc_info.value, BackendError)
@@ -74,7 +74,7 @@ async def test_jedi_error_class_is_honored() -> None:
 
     with pytest.raises(JediError) as exc_info:
         await run_in_thread(
-            _work, timeout=5.0, error_cls=JediError, op_name="jedi.nope", logger=None,
+            _work, timeout=5.0, error_cls=JediError, op_name="jedi.nope", executor=None, logger=None,
         )
 
     assert "jedi.nope failed" in str(exc_info.value)
@@ -91,7 +91,7 @@ async def test_timeout_reraised_as_error_cls_not_raw_timeout() -> None:
 
     with pytest.raises(RopeError) as exc_info:
         await run_in_thread(
-            _work, timeout=0.01, error_cls=RopeError, op_name="rope.slow", logger=None,
+            _work, timeout=0.01, error_cls=RopeError, op_name="rope.slow", executor=None, logger=None,
         )
 
     assert "rope.slow failed" in str(exc_info.value)
@@ -102,14 +102,14 @@ async def test_timeout_reraised_as_error_cls_not_raw_timeout() -> None:
 
 @pytest.mark.asyncio
 async def test_logger_none_skips_timed(caplog: pytest.LogCaptureFixture) -> None:
-    """With ``logger=None`` no timing debug lines are emitted."""
+    """With ``executor=None, logger=None`` no timing debug lines are emitted."""
 
     def _work() -> str:
         return "ok"
 
     with caplog.at_level(logging.DEBUG, logger="python_refactor_mcp.util.timing"):
         result = await run_in_thread(
-            _work, timeout=5.0, error_cls=RopeError, op_name="rope.silent", logger=None,
+            _work, timeout=5.0, error_cls=RopeError, op_name="rope.silent", executor=None, logger=None,
         )
 
     assert result == "ok"
@@ -126,7 +126,7 @@ async def test_logger_emits_start_and_completed(caplog: pytest.LogCaptureFixture
 
     with caplog.at_level(logging.DEBUG):
         result = await run_in_thread(
-            _work, timeout=5.0, error_cls=RopeError, op_name="rope.timed_op", logger=_LOGGER,
+            _work, timeout=5.0, error_cls=RopeError, op_name="rope.timed_op", executor=None, logger=_LOGGER,
         )
 
     assert result == "done"
@@ -144,7 +144,7 @@ async def test_logger_emits_started_even_on_failure(caplog: pytest.LogCaptureFix
 
     with caplog.at_level(logging.DEBUG), pytest.raises(RopeError):
         await run_in_thread(
-            _work, timeout=5.0, error_cls=RopeError, op_name="rope.fail_timed", logger=_LOGGER,
+            _work, timeout=5.0, error_cls=RopeError, op_name="rope.fail_timed", executor=None, logger=_LOGGER,
         )
 
     messages = [r.getMessage() for r in caplog.records]
@@ -191,7 +191,9 @@ def scope() -> Iterator[_Scope]:
 
 
 async def _run(work: Callable[[], object], *, timeout: float = 5.0) -> object:
-    return await run_in_thread(work, timeout=timeout, error_cls=RopeError, op_name="rope.leased", logger=None)
+    return await run_in_thread(
+        work, timeout=timeout, error_cls=RopeError, op_name="rope.leased", executor=None, logger=None
+    )
 
 
 @pytest.mark.asyncio

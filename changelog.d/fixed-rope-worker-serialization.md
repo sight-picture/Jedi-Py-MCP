@@ -1,0 +1,1 @@
+- **Fixed:** rope operations on one workspace now run one at a time: a later call waits, within its own timeout, for an earlier or timed-out one. Server and workspace shutdown no longer close the rope project under a running operation.

@@ -69,7 +69,7 @@ Primary command interface: `justfile`. Run `just --list` for the full command su
 | `MAX_WORKSPACES` | env var | Positive integer workspace cache limit; defaults to `3` and fails startup with a configuration error when invalid. An evicted workspace with an in-flight request stays alive until the request ends, so live workspaces may briefly exceed the limit (ADR 0010) |
 | `PYRIGHT_REQUEST_TIMEOUT_SECONDS` | env var | Per-request Pyright LSP timeout; default `5`, floor `1`. The integration fixture (`tests/integration/conftest.py`) sets `30` unless already set, because each test starts a cold Pyright |
 | `JEDI_OPERATION_TIMEOUT_SECONDS` | env var | Per-operation Jedi timeout; default `10`, floor `1` |
-| `ROPE_OPERATION_TIMEOUT_SECONDS` | env var | Per-operation rope timeout; default `30`, floor `1` |
+| `ROPE_OPERATION_TIMEOUT_SECONDS` | env var | Per-operation rope timeout; default `30`, floor `1`. Rope calls on one workspace run one at a time and the timeout includes the wait (ADR 0016) |
 | `VIRTUAL_ENV` | env var | Interpreter discovery fallback |
 | `pyrightconfig.json` | workspace file | Optional Pyright project config, discovered from the workspace root |
 | `.venv` / `venv` | workspace directories | Preferred interpreter discovery locations |
