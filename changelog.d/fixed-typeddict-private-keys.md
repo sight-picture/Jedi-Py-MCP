@@ -1,0 +1,1 @@
+- **Fixed:** `convert_to_typeddict` keeps keys such as `__token` and `__debug__` exact: when a class body would mangle or reject a key, it generates the functional `TypedDict(...)` form with quoted field types (typeddict-literal-field-identity).

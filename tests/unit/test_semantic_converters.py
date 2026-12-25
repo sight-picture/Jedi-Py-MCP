@@ -564,6 +564,27 @@ async def test_convert_to_typeddict_preview_preserves_source(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["__token", "__debug__"])
+async def test_convert_to_typeddict_keeps_keys_a_class_body_cannot_express(tmp_path: Path, key: str) -> None:
+    """A class body mangles ``__token`` and rejects ``__debug__``; the type must keep the key and still import."""
+    target = tmp_path / "payloads.py"
+    target.write_text(
+        f'class Later:\n    pass\n\ndef payload(token, item):\n    return {{"{key}": token, "name": item}}\n',
+        encoding="utf-8",
+    )
+    pyright = AsyncMock()
+    # ``Later`` is defined below the generated block, so an eagerly evaluated annotation would fail.
+    pyright.get_hover.side_effect = [_type_info("str"), _type_info("Later")]
+
+    result = await refactoring.convert_to_typeddict(pyright, str(target), "payload", "Payload")
+
+    namespace: dict[str, object] = {"__name__": "payloads"}
+    exec(compile(result.edits[0].new_text, str(target), "exec"), namespace)  # noqa: S102
+    payload_type = namespace["Payload"]
+    assert getattr(payload_type, "__required_keys__") == {key, "name"}  # noqa: B009
+
+
+@pytest.mark.asyncio
 async def test_convert_to_typeddict_accepts_consistent_branch_types(tmp_path: Path) -> None:
     target = tmp_path / "payloads.py"
     target.write_text(
@@ -697,6 +718,7 @@ async def test_convert_to_typeddict_rejects_unsafe_shapes(
     [
         pytest.param("name", "\uff30ayload", "typed_dict_name", id="class-name"),
         pytest.param("\uff58", "Payload", "return dictionary key", id="return-key"),
+        pytest.param('x": name, "\uff58', "Payload", "return dictionary key", id="return-key-equivalent-pair"),
     ],
 )
 async def test_convert_to_typeddict_rejects_non_nfkc_identifiers(
