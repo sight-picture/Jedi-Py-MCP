@@ -1,0 +1,1 @@
+- **Maintenance:** Tests always import the source tree under test, also in child processes and from a git worktree run with another checkout's virtualenv; two short-timeout worker tests no longer fail when a thread starts slowly.
