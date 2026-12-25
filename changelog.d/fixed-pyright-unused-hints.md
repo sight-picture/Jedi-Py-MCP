@@ -1,0 +1,1 @@
+- **Fixed:** `dead_code_detection` now reports unused function-local variables with the default Pyright configuration, and `exclude_patterns` applies to its diagnostic-derived items too.
