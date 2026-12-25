@@ -15,3 +15,7 @@
 ## Evidence
 
 - Pre-existing · L1 · P1 · I5. `change_signature` applies with `rope.apply_edits(corrected)` directly, while other applying tools record through the change stack, so rollback probably misses it. Source reading only; not reproduced.
+
+## Notes
+
+2026-12-25: after #261 the write is RopeBackend._apply_edits inside change_signature; split_module apply=True also writes directly (apply_text_edits_atomically), same bypass.
