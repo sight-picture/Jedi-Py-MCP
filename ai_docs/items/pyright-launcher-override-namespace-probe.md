@@ -1,6 +1,6 @@
 # pyright-launcher-override-namespace-probe — Avoid eager sibling inference for an explicit Pyright launch
 
-**row:** `pyright-launcher-override-namespace-probe` · **pri:** `Low` · **size:** `S` · **verified:** `a1e4643635e4acb1173d4e8065b2a28df21a58f7`
+**row:** `pyright-launcher-override-namespace-probe` · **pri:** `Low` · **size:** `S`
 
 ## Anchors
 
