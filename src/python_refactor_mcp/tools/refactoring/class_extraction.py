@@ -14,7 +14,6 @@ implementation state and behavior move together.
 
 from __future__ import annotations
 
-import keyword
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -24,6 +23,7 @@ from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
 from python_refactor_mcp.errors import BackendError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import apply_cst_transformer
+from python_refactor_mcp.util.shared import validate_identifier
 
 from .helpers import post_apply_diagnostics
 
@@ -32,10 +32,6 @@ from .helpers import post_apply_diagnostics
 class _FieldPlan:
     name: str
     annotation: cst.Annotation | None
-
-
-def _is_identifier(value: str) -> bool:
-    return value.isidentifier() and not keyword.iskeyword(value)
 
 
 def _self_attribute(name: str) -> cst.Attribute:
@@ -497,17 +493,13 @@ async def extract_class(
         raise BackendError("extract_class requires at least one member")
     if len(set(members)) != len(members):
         raise BackendError("extract_class member names must be unique")
-    invalid_members = sorted(name for name in members if not _is_identifier(name))
-    if invalid_members:
-        raise BackendError(f"extract_class member names must be valid identifiers: {invalid_members}")
-    if not _is_identifier(class_name):
-        raise BackendError("class_name must be a valid identifier")
-    if not _is_identifier(new_class_name):
-        raise BackendError("new_class_name must be a valid identifier")
+    for member in members:
+        validate_identifier(member, "members")
+    validate_identifier(class_name, "class_name")
+    validate_identifier(new_class_name, "new_class_name")
     if new_class_name == class_name:
         raise BackendError("new_class_name must differ from class_name")
-    if not _is_identifier(collaborator_attribute):
-        raise BackendError("collaborator_attribute must be a valid identifier")
+    validate_identifier(collaborator_attribute, "collaborator_attribute")
     if collaborator_attribute in members:
         raise BackendError("collaborator_attribute must not also be an extracted member")
 

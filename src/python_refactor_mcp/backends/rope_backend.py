@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import copy
 import io
-import keyword
 import logging
 import os
 import threading
@@ -989,15 +988,7 @@ class RopeBackend:
 
                 normalized_symbols: list[str] = []
                 for symbol in symbols:
-                    if (
-                        symbol != symbol.strip()
-                        or not symbol.isidentifier()
-                        or keyword.iskeyword(symbol)
-                    ):
-                        raise ToolInputError(
-                            f"Invalid split_module symbol name: {symbol!r} "
-                            "(parameter: target_modules)"
-                        )
+                    validate_identifier(symbol, "target_modules")
                     if symbol in seen_symbols:
                         raise ToolInputError(
                             f"Duplicate split_module symbol: {symbol} (parameter: target_modules)"

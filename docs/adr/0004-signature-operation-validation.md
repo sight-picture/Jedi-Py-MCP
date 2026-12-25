@@ -114,3 +114,18 @@ rope's `DefinitionInfo` has no representation for the `*` and `/` separators. Fo
 ### Migration
 
 Newly rejected with `ToolInputError`: every `change_signature` operation (and `argument_normalizer`, `argument_default_inliner`) on a function with keyword-only or positional-only parameters. Change such a signature by hand, or temporarily make the parameters ordinary positional ones, run the tool, and restore the separator.
+
+## Addendum: NFKC widening, shared identifier validator (identifier-validators-unify)
+
+### Context
+
+`split_module` symbols, `extract_class` names, `convert_to_typeddict`'s `typed_dict_name` and its return-dictionary keys were checked with local `isidentifier()`/keyword tests that bypassed `validate_identifier`, so non-NFKC spellings were accepted where the tool boundary does not check the value (`typed_dict_name`, return keys, `split_module` symbols).
+
+### Decision
+
+- Every one of those sites calls the shared `validate_identifier`. A non-string return key keeps its earlier error.
+- Separately (non-nfkc-workspace-breaks-rope): every rope tool now runs through one dispatch path that reports the non-NFKC `path:line` sites when rope cannot parse a module, including the failed step of `refactor_transaction` and every project of `multi_project_rename`. This supersedes the "Out of scope: other rope tools" line of the typed-errors addendum above.
+
+### Migration
+
+Newly rejected with `ToolInputError`: non-NFKC `typed_dict_name`, return-dictionary keys and `split_module` symbols; use the NFKC spelling. Error class and code change for invalid names at these sites (`ToolInputError`, `[INVALID_INPUT]`, shared message naming the parameter) replaces `BackendError` and the tool-specific messages; clients matching those must match `INVALID_INPUT`. The rope diagnosis changes only the error of inputs that already failed (`ROPE_BACKEND` to `INVALID_INPUT`).
