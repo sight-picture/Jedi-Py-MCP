@@ -368,7 +368,6 @@ class PyrightLSPClient:
             "rootUri": root_uri,
             "capabilities": {
                 "textDocument": {
-                    "publishDiagnostics": {"relatedInformation": True, "versionSupport": True},
                     "rename": {
                         "prepareSupport": True,
                         "prepareSupportDefaultBehavior": 1,
