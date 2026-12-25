@@ -60,7 +60,6 @@ async def mcp_session(
 
     server_env = {
         **os.environ,
-        "PYTHONPATH": str(repo_root / "src"),
         "PYTHON_REFACTOR_MCP_TOOL_PROFILE": tool_profile,
         "PYRIGHT_LANGSERVER": pyright_path,
         "PYRIGHT_REQUEST_TIMEOUT_SECONDS": os.environ.get(

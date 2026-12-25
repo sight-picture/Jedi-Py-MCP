@@ -14,6 +14,7 @@ import pytest
 from python_refactor_mcp.backends import _threading
 from python_refactor_mcp.backends._threading import run_in_thread
 from python_refactor_mcp.errors import BackendError, JediError, RopeError, ToolInputError
+from tests.helpers import start_before_timeout
 
 _LOGGER = logging.getLogger("python_refactor_mcp.backends._threading_test")
 
@@ -221,8 +222,10 @@ async def test_lease_is_borrowed_and_released_once_when_the_worker_finishes(scop
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["cancel", "timeout"])
 async def test_lease_outlives_a_cancelled_or_timed_out_caller_until_the_worker_returns(
-    scope: _Scope, how: str
+    scope: _Scope, how: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    executor = ThreadPoolExecutor(max_workers=1)
+    asyncio.get_running_loop().set_default_executor(executor)
     gate = threading.Event()
     started = threading.Event()
 
@@ -232,8 +235,10 @@ async def test_lease_outlives_a_cancelled_or_timed_out_caller_until_the_worker_r
         return 1
 
     try:
-        task = asyncio.ensure_future(_run(_work, timeout=0.05 if how == "timeout" else 5.0))
-        await _until(started.is_set)
+        with monkeypatch.context() as patch:
+            start_before_timeout(patch, executor, started)
+            task = asyncio.ensure_future(_run(_work, timeout=0.05 if how == "timeout" else 5.0))
+            await _until(started.is_set)
         if how == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
