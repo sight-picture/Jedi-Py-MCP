@@ -38,6 +38,14 @@ def _remove_installed_handlers() -> Iterator[None]:
     _PACKAGE_LOGGER.propagate = propagate
 
 
+@pytest.fixture(autouse=True)
+def _restore_executable_search_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the environment variable that ``main()`` sets for the whole process."""
+    # setenv first: delenv of an absent variable records nothing to undo.
+    monkeypatch.setenv("NODEFAULTCURRENTDIRECTORYINEXEPATH", "")
+    monkeypatch.delenv("NODEFAULTCURRENTDIRECTORYINEXEPATH")
+
+
 def _raise_backend_failure(secret_path: str) -> PyrightError:
     try:
         try:

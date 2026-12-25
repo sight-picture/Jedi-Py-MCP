@@ -1,0 +1,1 @@
+- **Fixed:** The server no longer imports Python modules or resolves executables from its working directory (usually the workspace) at startup or when starting the Pyright language server; launch with `python -P -m python_refactor_mcp` or the console script, and note that a relative `PYRIGHT_LANGSERVER` path on POSIX now resolves against the server interpreter's directory.

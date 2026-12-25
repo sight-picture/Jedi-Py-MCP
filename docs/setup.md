@@ -168,13 +168,26 @@ For an analysis-only PowerShell session:
 
 ```powershell
 $env:PYTHON_REFACTOR_MCP_TOOL_PROFILE = "analysis"
-python -m python_refactor_mcp C:\path\to\python\project
+python -P -m python_refactor_mcp C:\path\to\python\project
 ```
 
 MCP clients that support per-server environment values can set the same key in
 their server configuration instead of changing the parent shell environment.
 
 ## MCP Client Configuration
+
+MCP clients usually start the server with your workspace as its working
+directory. Launch it with `python -P -m python_refactor_mcp` or the
+`python-refactor-mcp` console script, so that files in the workspace are not
+imported as Python modules. The server also removes the working directory from
+its import path, but that cannot stop a `python_refactor_mcp` folder in the
+workspace from being imported by a plain `python -m` launch. In addition:
+
+- Keep `PYTHONPATH` free of empty entries. A leading, trailing, or doubled
+  separator means "the current directory".
+- Keep `.` out of `PATH`.
+- On Windows, give the client the full path to the interpreter or executable,
+  because a bare `python` can be resolved from the working directory.
 
 ### VS Code Copilot
 
@@ -183,7 +196,7 @@ their server configuration instead of changing the parent shell environment.
   "mcpServers": {
     "python-refactor": {
       "command": "python",
-      "args": ["-m", "python_refactor_mcp", "C:/path/to/python/project"]
+      "args": ["-P", "-m", "python_refactor_mcp", "C:/path/to/python/project"]
     }
   }
 }
@@ -196,7 +209,7 @@ their server configuration instead of changing the parent shell environment.
   "mcpServers": {
     "python-refactor": {
       "command": "python",
-      "args": ["-m", "python_refactor_mcp", "C:/path/to/python/project"]
+      "args": ["-P", "-m", "python_refactor_mcp", "C:/path/to/python/project"]
     }
   }
 }

@@ -5,7 +5,7 @@
 Start the stdio server against a workspace:
 
 ```powershell
-python -m python_refactor_mcp C:\path\to\python\project
+python -P -m python_refactor_mcp C:\path\to\python\project
 ```
 
 The default `refactoring` profile combines every mutating tool with the
@@ -16,7 +16,7 @@ read-only analysis surface, set
 Check the CLI version:
 
 ```powershell
-python -m python_refactor_mcp --version
+python -P -m python_refactor_mcp --version
 ```
 
 Or via `just`:

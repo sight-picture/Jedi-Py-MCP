@@ -24,7 +24,7 @@
 		"entry_point": "src/python_refactor_mcp/__main__.py",
 		"mcp_config": {
 			"command": "python",
-			"args": ["-m", "python_refactor_mcp"],
+			"args": ["-P", "-m", "python_refactor_mcp"],
 			"env": {
 				"PYTHON_REFACTOR_MCP_TOOL_PROFILE": "${user_config.tool_profile}",
 				"MAX_WORKSPACES": "${user_config.max_workspaces}"
