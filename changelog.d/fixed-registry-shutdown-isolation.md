@@ -1,0 +1,1 @@
+- **Fixed:** A workspace whose shutdown fails with a non-`Exception` error no longer stops server teardown or root changes from shutting down the other workspaces, or teardown from waiting for shutdowns already running.
