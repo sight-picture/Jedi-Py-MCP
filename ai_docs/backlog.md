@@ -45,6 +45,9 @@
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
 | `rope-multi-project-history-loses-root` | Critical | — | **BLOCKED: D8 approval for history format and replay policy.** **Preserve project identity in Rope undo** — Keep restart from redirecting writes to unrelated files. [type: bug] [source: remediate-20261216] | S | items/rope-multi-project-history-loses-root.md |
+| `change-stack-commit-rollback-data-loss` | Critical | — | **Stop the change stack destroying edits** — Commit, rollback and undo revert changes they did not make. [type: bug] [source: remediate-20261225] | M | items/change-stack-commit-rollback-data-loss.md |
+| `converter-rewrites-nested-same-name` | Critical | — | **Rewrite only the targeted definition** — Converters also rewrite nested definitions that share the name. [type: bug] [source: remediate-20261225] | M | items/converter-rewrites-nested-same-name.md |
+| `redo-overwrites-outside-edits` | Critical | — | **Refuse redo over outside edits** — redo_refactoring can overwrite a file edited after the undo. [type: bug] [source: remediate-20261225] | S | items/redo-overwrites-outside-edits.md |
 
 ## High
 
@@ -72,6 +75,8 @@
 | `introduce-parameter-body-match-unchecked` | Medium | — | **Check introduce_parameter body matches** — Rope body matching and the default are not verified. [type: bug] [source: remediate-20261225] | M | items/introduce-parameter-body-match-unchecked.md |
 | `inline-async-writes-wrong-await` | Medium | — | **Refuse or fix inlining async functions** — Inline writes await on a plain value. [type: bug] [source: remediate-20261225] | S | items/inline-async-writes-wrong-await.md |
 | `inline-default-breaks-call-sites` | Medium | — | **Keep inline_parameter call sites valid** — Inlined defaults are not imported and star calls are reordered. [type: bug] [source: remediate-20261225] | M | items/inline-default-breaks-call-sites.md |
+| `rope-git-commands-ignore-failures` | Medium | — | **Report failed git moves and deletes** — rope runs git mv and git rm and ignores the exit code. [type: bug] [source: remediate-20261225] | S | items/rope-git-commands-ignore-failures.md |
+| `tool-input-errors-hidden-non-converter` | Medium | — | **Show caller errors from other tools** — Caller refusals raised as backend errors lose their reason. [type: bug] [source: remediate-20261225] | M | items/tool-input-errors-hidden-non-converter.md |
 
 ## Low
 
@@ -115,6 +120,7 @@
 | `ast-byte-offsets-used-as-columns` | Low | — | **Convert AST byte offsets to columns** — Non-ASCII text earlier on a line shifts reported ranges. [type: bug] [source: remediate-20261225] | M | items/ast-byte-offsets-used-as-columns.md |
 | `jedi-context-keyword-column` | Low | — | **Report the name column in get_context** — The AST fallback reports the def keyword column. [type: bug] [source: remediate-20261225] | S | items/jedi-context-keyword-column.md |
 | `splitlines-ast-line-mismatch` | Low | — | **Split lines the way ast counts them** — A form feed makes line indexes disagree with AST positions. [type: bug] [source: remediate-20261225] | M | items/splitlines-ast-line-mismatch.md |
+| `pyright-gate-scans-worktrees` | Low | — | **Keep worktrees out of the Pyright gate** — just ci in the primary checkout runs pyright for over ten minutes. [type: bug] [source: remediate-20261225] | S | items/pyright-gate-scans-worktrees.md |
 
 ## Defer
 
