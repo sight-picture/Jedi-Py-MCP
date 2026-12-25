@@ -1,6 +1,6 @@
 # bom-mishandled-edit-paths — UTF-8 BOM files are mishandled by edit and write paths
 
-**row:** `bom-mishandled-edit-paths` · **pri:** `Medium` · **size:** `L` · **verified:** `56acf734d43c24c331918b47ac75a7fbe6956ad4`
+**row:** `bom-mishandled-edit-paths` · **pri:** `Medium` · **size:** `L`
 
 ## Anchors
 

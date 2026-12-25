@@ -1,6 +1,6 @@
 # sanctioned-roots-core — Sanctioned-root set, path check and SANCTIONED_ROOT error (piece A)
 
-**row:** `sanctioned-roots-core` · **pri:** `Medium` · **size:** `M` · **verified:** `102c7e0efba2ffe588c84366741d7e9de10eb546`
+**row:** `sanctioned-roots-core` · **pri:** `Medium` · **size:** `M`
 
 ## Anchors
 
