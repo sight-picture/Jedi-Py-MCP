@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from python_refactor_mcp.errors import LspFeatureUnsupportedError, ToolInputError
+from python_refactor_mcp.errors import LspFeatureUnsupportedError, PyrightError, ToolInputError
 from python_refactor_mcp.models import (
     CallHierarchyItem,
     FoldingRange,
@@ -172,6 +172,42 @@ async def test_get_symbol_outline_collects_workspace_items(tmp_path: Path) -> No
     assert result.total_nodes == 2
     assert result.returned_nodes == 2
     assert result.truncated is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scope", "error"),
+    [
+        ("workspace", PyrightError),
+        ("file_paths", PyrightError),
+        ("file_path", PyrightError),
+        ("workspace", TypeError),
+    ],
+)
+async def test_get_symbol_outline_fails_whole_when_one_document_fails(
+    scope: str, error: type[Exception], tmp_path: Path
+) -> None:
+    """A failed document-symbol request raises; a partial outline would read as complete."""
+    good = tmp_path / "a.py"
+    bad = tmp_path / "b.py"
+    good.write_text("def a():\n    pass\n", encoding="utf-8")
+    bad.write_text("def b():\n    pass\n", encoding="utf-8")
+
+    async def symbols(file_path: str) -> list[SymbolOutlineItem]:
+        if Path(file_path).name == bad.name:
+            raise error("documentSymbol failed")
+        return [_outline_node("a", file_path, 0, 0)]
+
+    pyright = AsyncMock()
+    pyright.get_document_symbols.side_effect = symbols
+    arguments: dict[str, object] = {
+        "workspace": {},
+        "file_paths": {"file_paths": [str(good), str(bad)]},
+        "file_path": {"file_path": str(bad)},
+    }[scope]
+
+    with pytest.raises(error, match="documentSymbol failed"):
+        await navigation.get_symbol_outline(pyright, _config(tmp_path), **arguments)  # type: ignore[arg-type]
 
 
 def _outline_node(
