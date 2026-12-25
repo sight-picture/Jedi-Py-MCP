@@ -16,7 +16,7 @@ from rope.contrib.autoimport.sqlite import AutoImport  # type: ignore[import-unt
 from python_refactor_mcp.backends.rope_backend import RopeBackend
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import RopeError, ToolInputError
-from python_refactor_mcp.models import RefactorResult, SignatureOperation
+from python_refactor_mcp.models import RefactorResult, SignatureOperation, TextEdit
 from python_refactor_mcp.tools.refactoring.signature_annotations import restore_signature_metadata
 
 
@@ -31,6 +31,10 @@ def _config(tmp_path: Path) -> ServerConfig:
     )
 
 
+def _unchanged(edits: list[TextEdit]) -> list[TextEdit]:
+    return edits
+
+
 @pytest.mark.asyncio
 async def test_change_signature_annotation_restore_end_to_end(tmp_path: Path) -> None:
     """Real rope strips annotations on rename; the post-pass restores them."""
@@ -40,7 +44,7 @@ async def test_change_signature_annotation_restore_end_to_end(tmp_path: Path) ->
     backend.initialize()
 
     ops = [SignatureOperation(op="rename", index=1, new_name="n")]
-    result = await backend.change_signature(str(module), 0, 4, ops, apply=False)
+    result = await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
     edit = next(e for e in result.edits if Path(e.file_path).resolve() == module.resolve())
 
     # Document the defect: rope drops the annotations rename touches.
@@ -64,7 +68,7 @@ async def test_inline_default_removes_default_and_inlines_call_sites(tmp_path: P
     backend.initialize()
 
     ops = [SignatureOperation(op="inline_default", index=1)]
-    result = await backend.change_signature(str(module), 0, 4, ops, apply=False)
+    result = await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
     edit = next(e for e in result.edits if Path(e.file_path).resolve() == module.resolve())
 
     assert "= 2" not in edit.new_text.splitlines()[0]
@@ -94,7 +98,8 @@ async def test_inline_default_rejects_invalid_targets(
 
     with pytest.raises(ToolInputError) as exc_info:
         await backend.change_signature(
-            str(module), 0, 4, [SignatureOperation(op="inline_default", index=index)], apply=False
+            str(module), 0, 4, [SignatureOperation(op="inline_default", index=index)], apply=False,
+            correct_edits=_unchanged
         )
 
     assert reason in str(exc_info.value)
@@ -144,7 +149,7 @@ async def test_inline_default_validation_tracks_earlier_operations(
     backend.initialize()
 
     with pytest.raises(ToolInputError) as exc_info:
-        await backend.change_signature(str(module), 0, 4, operations, apply=False)
+        await backend.change_signature(str(module), 0, 4, operations, apply=False, correct_edits=_unchanged)
 
     assert reason in str(exc_info.value)
     assert module.read_text(encoding="utf-8") == source
@@ -159,7 +164,7 @@ async def test_inline_default_after_removing_earlier_default_is_valid(tmp_path: 
     backend.initialize()
 
     ops = [SignatureOperation(op="remove", index=0), SignatureOperation(op="inline_default", index=0)]
-    result = await backend.change_signature(str(module), 0, 4, ops, apply=False)
+    result = await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
 
     assert result.edits[0].new_text.splitlines()[0] == "def f(b):"
 
@@ -173,7 +178,7 @@ async def test_inline_default_after_reorder_is_valid_when_defaults_follow(tmp_pa
     backend.initialize()
 
     ops = [SignatureOperation(op="reorder", new_order=[1, 0]), SignatureOperation(op="inline_default", index=0)]
-    result = await backend.change_signature(str(module), 0, 4, ops, apply=False)
+    result = await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
 
     assert result.edits[0].new_text.splitlines()[0] == "def f(b, a=1):"
 
@@ -190,7 +195,9 @@ async def _change_signature(
     module.write_text(source, encoding="utf-8")
     backend = RopeBackend(_config(tmp_path))
     backend.initialize()
-    return await backend.change_signature(str(module), line, character, operations, apply=False)
+    return await backend.change_signature(
+        str(module), line, character, operations, apply=False, correct_edits=_unchanged
+    )
 
 
 _ADD_B = SignatureOperation(op="add", index=1, name="b")
@@ -324,7 +331,9 @@ async def _change_signature_in(
         (tmp_path / name).write_text(source, encoding="utf-8")
     backend = RopeBackend(_config(tmp_path))
     backend.initialize()
-    return await backend.change_signature(str(tmp_path / "m.py"), line, character, operations, apply=False)
+    return await backend.change_signature(
+        str(tmp_path / "m.py"), line, character, operations, apply=False, correct_edits=_unchanged
+    )
 
 
 def _assert_untouched(tmp_path: Path, files: dict[str, str]) -> None:
@@ -1327,7 +1336,7 @@ async def test_change_signature_operation_errors_are_invalid_input(
     backend.initialize()
 
     with pytest.raises(ToolInputError, match=rf"\(parameter: {re.escape(parameter)}\)$"):
-        await backend.change_signature(str(module), 0, 4, [operation], apply=False)
+        await backend.change_signature(str(module), 0, 4, [operation], apply=False, correct_edits=_unchanged)
 
     assert module.read_text(encoding="utf-8") == "def f(a):\n    return a\n"
 
@@ -1447,7 +1456,7 @@ async def test_rename_keeps_body_binding_and_call_argument_values(tmp_path: Path
     source = "def f(a, b):\n    return a + b\n\n\nf(1, 2)\nf(1, b=3)\n"
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
-    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=apply)
+    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=apply, correct_edits=_unchanged)
     expected = "def f(a, renamed):\n    return a + renamed\n\n\nf(1, 2)\nf(1, 3)\n"
     assert _edit_text(result, module) == expected
     assert module.read_text(encoding="utf-8") == (expected if apply else source)
@@ -1457,11 +1466,13 @@ async def test_rename_keeps_body_binding_and_call_argument_values(tmp_path: Path
 async def test_rename_keeps_the_original_default(tmp_path: Path) -> None:
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": "def f(a, b=5):\n    return a + b\n\n\nf(1)\nf(1, 2)\nf(b=7, a=1)\n"})
-    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=False)
+    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=False, correct_edits=_unchanged)
     assert _edit_text(result, module) == (
         "def f(a, renamed=5):\n    return a + renamed\n\n\nf(1)\nf(1, 2)\nf(1, 7)\n"
     )
-    replaced = await backend.change_signature(str(module), 0, 4, [_rename_op(1, default="9")], apply=False)
+    replaced = await backend.change_signature(
+        str(module), 0, 4, [_rename_op(1, default="9")], apply=False, correct_edits=_unchanged
+    )
     assert _edit_text(replaced, module).startswith("def f(a, renamed=9):")
 
 
@@ -1476,7 +1487,9 @@ async def test_rename_updates_recursion_methods_and_other_files(tmp_path: Path) 
     }
     backend = _rename_backend(tmp_path, files)
     # Position on a call site in another file: the definition module is still patched.
-    result = await backend.change_signature(str(tmp_path / "other.py"), 2, 4, [_rename_op(2)], apply=False)
+    result = await backend.change_signature(
+        str(tmp_path / "other.py"), 2, 4, [_rename_op(2)], apply=False, correct_edits=_unchanged
+    )
     assert _edit_text(result, tmp_path / "m.py") == (
         "class C:\n    def m(self, a, renamed):\n        if a:\n            return self.m(a - 1, renamed)\n"
         "        return renamed\n\n\nC().m(1, 2)\n"
@@ -1489,7 +1502,7 @@ async def test_rename_of_a_crlf_file_renames_body_and_calls(tmp_path: Path) -> N
     """CRLF sources are spliced at the right byte offsets (rope hands over newline-normalized text)."""
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": "def f(a, b):\r\n    return b\r\n\r\n\r\nf(1, b=2)\r\n"})
-    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=False)
+    result = await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=False, correct_edits=_unchanged)
     assert _edit_text(result, module).replace("\r\n", "\n") == "def f(a, renamed):\n    return renamed\n\n\nf(1, 2)\n"
 
 
@@ -1498,7 +1511,7 @@ async def test_rename_locates_the_definition_when_a_call_above_it_changes_line_c
     source = "def g():\n    return f(1,\n             b=2)\n\n\ndef f(a, b):\n    return b\n"
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
-    result = await backend.change_signature(str(module), 5, 4, [_rename_op(1)], apply=False)
+    result = await backend.change_signature(str(module), 5, 4, [_rename_op(1)], apply=False, correct_edits=_unchanged)
     text = _edit_text(result, module)
     assert "def f(a, renamed):\n    return renamed\n" in text
     assert "f(1, 2)" in text
@@ -1510,7 +1523,7 @@ async def test_two_renames_with_reorder_and_closures(tmp_path: Path) -> None:
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source + "\n\nf(1, 2)\n"})
     ops = [_rename_op(0, "x"), _rename_op(1, "y"), SignatureOperation(op="reorder", new_order=[1, 0])]
-    result = await backend.change_signature(str(module), 0, 4, ops, apply=False)
+    result = await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
     assert _edit_text(result, module) == (
         "def f(y, x):\n    def g():\n        return x, y\n    return g\n\n\nf(2, 1)\n"
     )
@@ -1521,11 +1534,12 @@ async def test_rename_chain_collapses_and_removed_parameter_is_not_renamed(tmp_p
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": "def f(a, b):\n    return a + b\n"})
     chained = await backend.change_signature(
-        str(module), 0, 4, [_rename_op(1, "mid"), _rename_op(1, "last")], apply=False
+        str(module), 0, 4, [_rename_op(1, "mid"), _rename_op(1, "last")], apply=False, correct_edits=_unchanged
     )
     assert _edit_text(chained, module) == "def f(a, last):\n    return a + last\n"
     removed = await backend.change_signature(
-        str(module), 0, 4, [_rename_op(1, "mid"), SignatureOperation(op="remove", index=1)], apply=False
+        str(module), 0, 4, [_rename_op(1, "mid"), SignatureOperation(op="remove", index=1)], apply=False,
+        correct_edits=_unchanged
     )
     assert _edit_text(removed, module) == "def f(a):\n    return a + b\n"
 
@@ -1576,7 +1590,7 @@ async def test_refused_rename_leaves_every_file_untouched_when_applied(
     backend = _rename_backend(tmp_path, {"m.py": source, "caller.py": "from m import f\n\nf(1, 2)\n"})
     line = next(i for i, text in enumerate(source.splitlines()) if text.startswith("def f"))
     with pytest.raises(ToolInputError, match=message):
-        await backend.change_signature(str(module), line, 4, ops, apply=True)
+        await backend.change_signature(str(module), line, 4, ops, apply=True, correct_edits=_unchanged)
     assert module.read_text(encoding="utf-8") == source
     assert caller.read_text(encoding="utf-8") == "from m import f\n\nf(1, 2)\n"
 
@@ -1596,7 +1610,7 @@ async def test_rename_rejects_invalid_targets(tmp_path: Path, ops: list[Signatur
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": "def f(a, b):\n    return b\n"})
     with pytest.raises(ToolInputError, match=re.escape(parameter)):
-        await backend.change_signature(str(module), 0, 4, ops, apply=False)
+        await backend.change_signature(str(module), 0, 4, ops, apply=False, correct_edits=_unchanged)
 
 
 @pytest.mark.asyncio
@@ -1613,7 +1627,7 @@ async def test_change_signature_refuses_async_functions(tmp_path: Path, op: str)
         "normalize": SignatureOperation(op="normalize"),
     }[op]
     with pytest.raises(ToolInputError, match="async"):
-        await backend.change_signature(str(module), 0, 10, [operation], apply=True)
+        await backend.change_signature(str(module), 0, 10, [operation], apply=True, correct_edits=_unchanged)
     assert module.read_text(encoding="utf-8") == source
 
 
@@ -1626,7 +1640,7 @@ async def test_rename_of_a_file_with_a_byte_order_mark_is_never_partial(tmp_path
     backend = RopeBackend(_config(tmp_path))
     backend.initialize()
     try:
-        await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True)
+        await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True, correct_edits=_unchanged)
     except ToolInputError:
         assert module.read_bytes() == raw
     else:
@@ -1657,7 +1671,7 @@ async def test_applied_rename_behaves_like_the_original(tmp_path: Path, source: 
     before = tmp_path / "before.py"
     before.write_text(source, encoding="utf-8")
     expected = runpy.run_path(str(before))["f"](*args)
-    await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True)
+    await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True, correct_edits=_unchanged)
     assert runpy.run_path(str(module))["f"](*args) == expected
 
 
@@ -1695,7 +1709,9 @@ async def test_rename_refuses_when_rope_also_rewrites_another_definition_with_th
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
     with pytest.raises(ToolInputError, match="another definition named"):
-        await backend.change_signature(str(module), line, character, [_rename_op(1)], apply=True)
+        await backend.change_signature(
+            str(module), line, character, [_rename_op(1)], apply=True, correct_edits=_unchanged
+        )
     assert module.read_text(encoding="utf-8") == source
 
 
@@ -1709,7 +1725,7 @@ async def test_rename_leaves_a_same_named_method_of_another_class_alone(tmp_path
     )
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
-    result = await backend.change_signature(str(module), 1, 8, [_rename_op(2)], apply=False)
+    result = await backend.change_signature(str(module), 1, 8, [_rename_op(2)], apply=False, correct_edits=_unchanged)
     assert _edit_text(result, module) == source.replace(
         "    def m(self, a, b):\n        return b\n\n\nclass B",
         "    def m(self, a, renamed):\n        return renamed\n\n\nclass B",
@@ -1728,7 +1744,7 @@ async def test_rename_refuses_attribute_spelled_dynamic_access(tmp_path: Path, b
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
     with pytest.raises(ToolInputError, match="reads local variables by name"):
-        await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True)
+        await backend.change_signature(str(module), 0, 4, [_rename_op(1)], apply=True, correct_edits=_unchanged)
     assert module.read_text(encoding="utf-8") == source
 
 
@@ -1781,7 +1797,7 @@ async def test_signature_operations_refuse_when_rope_rewrites_another_same_named
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
     with pytest.raises(ToolInputError, match=r"another definition named '[fx]'.*\(parameter: line\)$"):
-        await backend.change_signature(str(module), line, character, [operation], apply=True)
+        await backend.change_signature(str(module), line, character, [operation], apply=True, correct_edits=_unchanged)
     assert module.read_text(encoding="utf-8") == source
 
 
@@ -1804,7 +1820,9 @@ async def test_signature_operations_leave_a_same_named_method_of_another_class_a
     source = f"class A:\n{header}\n\nclass B:\n{header}\n\nA().m(1, 2)\nB().m(1, 2)\n"
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
-    result = await backend.change_signature(str(module), 1 if target == "A" else 6, 8, [operation], apply=False)
+    result = await backend.change_signature(
+        str(module), 1 if target == "A" else 6, 8, [operation], apply=False, correct_edits=_unchanged
+    )
     other = "class B:\n" if target == "A" else "class A:\n"
     assert f"{other}{header}" in _edit_text(result, module)
     assert _edit_text(result, module).count("def m(self, a, b, c=1):") == 1
@@ -1815,7 +1833,9 @@ async def test_identical_header_rewrite_of_unannotated_same_named_definitions_is
     """``normalize`` re-emits the same unannotated header: nothing differs, so nothing is refused."""
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": _REDEFINITION + "f(b=2, a=1)\n"})
-    result = await backend.change_signature(str(module), 0, 4, [SignatureOperation(op="normalize")], apply=False)
+    result = await backend.change_signature(
+        str(module), 0, 4, [SignatureOperation(op="normalize")], apply=False, correct_edits=_unchanged
+    )
     assert _edit_text(result, module).count("def f(a, b):") == 2
     assert _edit_text(result, module).endswith("f(1, 2)\nf(1, 2)\n")
 
@@ -1829,7 +1849,9 @@ async def test_annotated_same_named_definition_is_refused_even_when_its_paramete
     module = tmp_path / "m.py"
     backend = _rename_backend(tmp_path, {"m.py": source})
     with pytest.raises(ToolInputError, match="another definition named 'f'"):
-        await backend.change_signature(str(module), 0, 4, [SignatureOperation(op="normalize")], apply=True)
+        await backend.change_signature(
+            str(module), 0, 4, [SignatureOperation(op="normalize")], apply=True, correct_edits=_unchanged
+        )
     assert module.read_text(encoding="utf-8") == source
 
 

@@ -569,7 +569,7 @@ class _BlockedWorker:
     async def tool(self, ctx: Any, file_path: str) -> int:
         _ = (ctx, file_path)
         return await run_in_thread(
-            self.work, timeout=self.timeout, error_cls=RopeError, op_name="rope.blocked", logger=None
+            self.work, timeout=self.timeout, error_cls=RopeError, op_name="rope.blocked", executor=None, logger=None
         )
 
 
@@ -650,7 +650,12 @@ async def test_a_tool_under_the_boundary_borrows_a_lease_for_its_worker(tmp_path
         _ = (ctx, file_path)
         backends = get_current_backends()
         await run_in_thread(
-            lambda: seen.append(backends.leases), timeout=5.0, error_cls=RopeError, op_name="rope.probe", logger=None
+            lambda: seen.append(backends.leases),
+            timeout=5.0,
+            error_cls=RopeError,
+            op_name="rope.probe",
+            executor=None,
+            logger=None,
         )
 
     await tool_error_boundary(tool)(_boundary_ctx(registry), file_path=_source(project))

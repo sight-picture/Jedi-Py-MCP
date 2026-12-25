@@ -210,7 +210,7 @@ class JediBackend:
             return locations
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_references",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_references", executor=None,
         )
         _LOGGER.debug("Jedi get_references resolved %d locations for %s", len(result), file_path)
         return result
@@ -229,7 +229,7 @@ class JediBackend:
             return locations
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.goto_definition",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.goto_definition", executor=None,
         )
         _LOGGER.debug("Jedi goto_definition resolved %d locations for %s", len(result), file_path)
         return result
@@ -258,7 +258,7 @@ class JediBackend:
             )
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.infer_type",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.infer_type", executor=None,
         )
         _LOGGER.debug("Jedi infer_type returned %s for %s", "value" if result else "none", file_path)
         return result
@@ -295,7 +295,7 @@ class JediBackend:
             return suggestions
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.search_names",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.search_names", executor=None,
         )
         _LOGGER.debug("Jedi search_names returned %d suggestions for %s", len(result), symbol)
         return result
@@ -343,7 +343,7 @@ class JediBackend:
             return symbols
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.search_symbols",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.search_symbols", executor=None,
         )
         _LOGGER.debug("Jedi search_symbols returned %d results for %s", len(result), query)
         return result
@@ -387,7 +387,7 @@ class JediBackend:
             )
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_signatures",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_signatures", executor=None,
         )
         _LOGGER.debug("Jedi get_signatures returned %s for %s", "value" if result else "none", file_path)
         return result
@@ -452,7 +452,7 @@ class JediBackend:
             )
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_help",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_help", executor=None,
         )
         _LOGGER.debug("Jedi get_help returned %d entries for %s", len(result.entries), file_path)
         return result
@@ -486,7 +486,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.deep_infer",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.deep_infer", executor=None,
         )
         _LOGGER.debug("Jedi deep_infer returned %d types for %s", len(result), file_path)
         return result
@@ -522,7 +522,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_type_hint",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_type_hint", executor=None,
         )
         _LOGGER.debug("Jedi get_type_hint returned %d results for %s", len(result), file_path)
         return result
@@ -553,7 +553,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_syntax_errors",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_syntax_errors", executor=None,
         )
         _LOGGER.debug("Jedi get_syntax_errors returned %d errors for %s", len(result), file_path)
         return result
@@ -595,7 +595,7 @@ class JediBackend:
             )
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_context",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_context", executor=None,
         )
         _LOGGER.debug("Jedi get_context returned %s for %s", result.kind if result else "none", file_path)
         return result
@@ -631,7 +631,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_names",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_names", executor=None,
         )
         _LOGGER.debug("Jedi get_names returned %d names for %s", len(result), file_path)
         return result
@@ -673,7 +673,7 @@ class JediBackend:
             return items
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_completions",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_completions", executor=None,
         )
         _LOGGER.debug("Jedi get_completions returned %d items for %s", len(result), file_path)
         return result
@@ -720,7 +720,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_sub_definitions",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.get_sub_definitions", executor=None,
         )
         _LOGGER.debug("Jedi get_sub_definitions returned %d names for %s", len(result), file_path)
         return result
@@ -770,7 +770,7 @@ class JediBackend:
             return results
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.simulate_execute",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.simulate_execute", executor=None,
         )
         _LOGGER.debug("Jedi simulate_execute returned %d types for %s", len(result), file_path)
         return result
@@ -853,7 +853,7 @@ class JediBackend:
             return envs
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.list_environments",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.list_environments", executor=None,
         )
         _LOGGER.debug("Jedi list_environments returned %d environments", len(result))
         return result
@@ -912,7 +912,7 @@ class JediBackend:
             return symbols
 
         result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.project_search",
+            _work, timeout=self._timeout, error_cls=JediError, op_name="jedi.project_search", executor=None,
         )
         _LOGGER.debug("Jedi project_search returned %d results for %s", len(result), query)
         return result
