@@ -255,22 +255,16 @@ def _normalize_inferred_annotation(field_name: str, type_string: str) -> cst.Bas
 
 
 class ConvertToDataclassTransformer(cst.CSTTransformer):
-    """Apply a prevalidated conversion plan to one top-level class."""
+    """Apply a prevalidated conversion plan to the resolved top-level class."""
 
-    def __init__(self, class_name: str, plan: _ConversionPlan) -> None:
+    def __init__(self, target: cst.ClassDef, plan: _ConversionPlan) -> None:
         super().__init__()
-        self._class_name = class_name
+        self._target = target
         self._plan = plan
         self.class_found = False
-        self._class_depth = 0
-
-    def visit_ClassDef(self, node: cst.ClassDef) -> None:  # noqa: N802
-        self._class_depth += 1
 
     def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:  # noqa: N802
-        is_top_level = self._class_depth == 1
-        self._class_depth -= 1
-        if not is_top_level or original_node.name.value != self._class_name:
+        if original_node is not self._target:
             return updated_node
         self.class_found = True
         if not isinstance(updated_node.body, cst.IndentedBlock):
@@ -361,7 +355,7 @@ async def convert_to_dataclass(
         )
 
     plan = _ConversionPlan(fields=tuple(fields), decorator=decorator, import_alias=import_alias)
-    transformer = ConvertToDataclassTransformer(class_name, plan)
+    transformer = ConvertToDataclassTransformer(source_class, plan)
     edits, files_affected = apply_cst_transformer(
         file_path,
         transformer,

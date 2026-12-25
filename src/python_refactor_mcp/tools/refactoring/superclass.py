@@ -2,9 +2,11 @@
 
 Built on the in-repo LibCST foundation (:mod:`python_refactor_mcp.util.cst_apply`)
 rather than rope — rope 1.14 ships no ``ExtractSuperclass`` refactoring. The
-transformer hoists a named subset of plain methods and class-level attribute
-assignments into a freshly-created base class inserted immediately before the
-source class, and adds the new base to the source class's bases.
+source class must be a top-level class of the module; same-named definitions
+elsewhere are left alone. The transformer hoists a named subset of plain
+methods and class-level attribute assignments into a freshly-created base class
+inserted immediately before the source class, and adds the new base to the
+source class's bases.
 
 Only plain ``def`` methods and class-level assignments hoist. The transformer
 raises :class:`ToolInputError` for unsupported member kinds — ``@classmethod`` /
@@ -20,10 +22,14 @@ import symtable
 import libcst as cst
 
 from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
-from python_refactor_mcp.errors import ToolInputError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
-from python_refactor_mcp.util.cst_apply import apply_cst_transformer
+from python_refactor_mcp.util.cst_apply import (
+    apply_cst_transformer,
+    read_cst_source_snapshot,
+)
 
+from ._converter_preflight import top_level_class
 from .helpers import post_apply_diagnostics
 
 _REJECTED_DECORATORS = frozenset({"classmethod", "staticmethod", "property"})
@@ -65,30 +71,18 @@ def _statement_member_name(statement: cst.BaseStatement) -> str | None:
 
 
 class ExtractSuperclassTransformer(cst.CSTTransformer):
-    """Hoist named members of *source_class* into a new *base_class_name*."""
+    """Hoist named members of the resolved *target* class into a new *base_class_name*."""
 
-    def __init__(self, source_class: str, base_class_name: str, members: list[str]) -> None:
+    def __init__(self, target: cst.ClassDef, base_class_name: str, members: list[str]) -> None:
         super().__init__()
-        self._source_class = source_class
+        self._target = target
+        self._source_class = target.name.value
         self._base_class_name = base_class_name
         self._requested = list(members)
         self.class_found = False
-        self._class_depth = 0
 
     def visit_Module(self, node: cst.Module) -> bool | None:  # noqa: N802
-        """Reject ambiguous source classes and top-level base-name collisions."""
-        source_definitions = [
-            statement
-            for statement in node.body
-            if isinstance(statement, cst.ClassDef) and statement.name.value == self._source_class
-        ]
-        if len(source_definitions) > 1:
-            raise ToolInputError(
-                f"Multiple top-level class definitions named {self._source_class!r}; "
-                "extract_superclass requires exactly one (parameter: class_name)"
-            )
-        if len(source_definitions) != 1:
-            return True
+        """Reject top-level base-name collisions."""
         if self._base_class_name == self._source_class:
             raise ToolInputError(
                 "The new base class name must differ from the source class name"
@@ -117,18 +111,10 @@ class ExtractSuperclassTransformer(cst.CSTTransformer):
             )
         return True
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:  # noqa: N802
-        """Track nesting so only a top-level source class can be transformed."""
-        _ = node
-        self._class_depth += 1
-        return True
-
     def leave_ClassDef(
         self, original_node: cst.ClassDef, updated_node: cst.ClassDef
     ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
-        depth = self._class_depth
-        self._class_depth -= 1
-        if depth != 1 or original_node.name.value != self._source_class:
+        if original_node is not self._target:
             return updated_node
         self.class_found = True
 
@@ -203,11 +189,17 @@ async def extract_superclass(
     if len(set(members)) != len(members):
         raise ToolInputError("extract_superclass members must not contain duplicates (parameter: members)")
 
-    transformer = ExtractSuperclassTransformer(class_name, base_class_name, members)
-    edits, files_affected = apply_cst_transformer(file_path, transformer, apply=apply)
-
+    source_snapshot = read_cst_source_snapshot(file_path)
+    source_class = top_level_class(source_snapshot.module, class_name)
+    transformer = ExtractSuperclassTransformer(source_class, base_class_name, members)
+    edits, files_affected = apply_cst_transformer(
+        file_path,
+        transformer,
+        apply=apply,
+        source_snapshot=source_snapshot,
+    )
     if not transformer.class_found:
-        raise ToolInputError(f"Class {class_name!r} not found in {file_path} (parameter: class_name)")
+        raise BackendError(f"Top-level class {class_name!r} not found")
 
     description = (
         f"Extracted superclass {base_class_name} from {class_name} "
