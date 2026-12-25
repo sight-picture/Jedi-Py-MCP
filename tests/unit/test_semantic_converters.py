@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import ModuleType
-from unittest.mock import AsyncMock
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import libcst as cst
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import TextEdit, TypeInfo
+from python_refactor_mcp.tool_registry import build_tools
+from python_refactor_mcp.tool_runtime import MultiWorkspaceContext
 from python_refactor_mcp.tools import refactoring
 from python_refactor_mcp.tools.refactoring import (
     dataclass_conversion,
@@ -27,6 +30,8 @@ from python_refactor_mcp.util.cst_apply import CstSourceSnapshot
 from python_refactor_mcp.util.cst_apply import (
     apply_cst_transformer as apply_cst_transformer_direct,
 )
+from python_refactor_mcp.workspace_registry import WorkspaceBackends
+from tests.helpers import make_location
 
 # ── convert_to_dataclass (conservative LibCST conversion) ──
 
@@ -93,9 +98,9 @@ def test_converter_preflight_selects_exactly_one_top_level_class() -> None:
 
     assert top_level_class(module, "User") is module.body[1]
 
-    with pytest.raises(BackendError, match="Top-level class 'Missing' not found"):
+    with pytest.raises(ToolInputError, match="Top-level class 'Missing' not found"):
         top_level_class(module, "Missing")
-    with pytest.raises(BackendError, match="Multiple top-level classes named 'User' found"):
+    with pytest.raises(ToolInputError, match="Multiple top-level classes named 'User' found"):
         top_level_class(cst.parse_module("class User: pass\nclass User: pass\n"), "User")
 
 
@@ -276,7 +281,7 @@ async def test_convert_to_dataclass_rejects_unsafe_constructor_shapes(
     target.write_text(source, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         await refactoring.convert_to_dataclass(pyright, str(target), "User")
 
     assert target.read_text(encoding="utf-8") == source
@@ -313,7 +318,7 @@ async def test_class_converters_preserve_specific_comment_rejections(
     target.write_text(source, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         if converter_name == "dataclass":
             await refactoring.convert_to_dataclass(pyright, str(target), "User")
         else:
@@ -519,7 +524,7 @@ async def test_convert_to_pydantic_rejects_semantic_risk_without_writing(
     target.write_text(source, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         class_name = "Sample" if source.startswith("class Sample:") else "User"
         await refactoring.convert_to_pydantic(pyright, str(target), class_name)
 
@@ -700,7 +705,7 @@ async def test_convert_to_typeddict_rejects_unsafe_shapes(
     target.write_text(source, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         await refactoring.convert_to_typeddict(
             pyright,
             str(target),
@@ -743,7 +748,7 @@ async def test_convert_to_typeddict_rejects_inconsistent_inferred_types(tmp_path
     pyright = AsyncMock()
     pyright.get_hover.side_effect = [_type_info("int"), _type_info("str")]
 
-    with pytest.raises(BackendError, match="inconsistent inferred types"):
+    with pytest.raises(ToolInputError, match="inconsistent inferred types"):
         await refactoring.convert_to_typeddict(
             pyright,
             str(target),
@@ -762,7 +767,7 @@ async def test_convert_to_typeddict_rejects_unknown_inferred_type(tmp_path: Path
     pyright = AsyncMock()
     pyright.get_hover.return_value = _type_info("Unknown")
 
-    with pytest.raises(BackendError, match="could not infer a concrete type"):
+    with pytest.raises(ToolInputError, match="could not infer a concrete type"):
         await refactoring.convert_to_typeddict(
             pyright,
             str(target),
@@ -835,3 +840,135 @@ async def test_semantic_converters_reject_drift_between_planning_and_transform(
             )
 
     assert target.read_text(encoding="utf-8") == newer_source
+
+
+_REFUSAL_CASES = {
+    "typeddict-name-exists": (
+        "convert_to_typeddict",
+        "Payload = 1\n\ndef payload():\n    return {'a': 1}\n",
+        {"function_name": "payload", "typed_dict_name": "Payload"},
+        "Top-level name 'Payload' already exists (parameter: typed_dict_name)",
+    ),
+    "typeddict-return-shape": (
+        "convert_to_typeddict",
+        "def payload():\n    return []\n",
+        {"function_name": "payload", "typed_dict_name": "Payload"},
+        "only supports dict-literal return values (parameter: function_name)",
+    ),
+    "typeddict-unusable-hover": (
+        "convert_to_typeddict",
+        "def payload(value):\n    return {'a': value}\n",
+        {"function_name": "payload", "typed_dict_name": "Payload"},
+        "unusable type for field 'a'",
+    ),
+    "typeddict-no-hover": (
+        "convert_to_typeddict",
+        "def payload():\n    return {'a': 1}\n",
+        {"function_name": "payload", "typed_dict_name": "Payload"},
+        "no type for field 'a'",
+    ),
+    "extract-class-without-self": (
+        "extract_class",
+        "class User:\n    def __init__(self):\n        self.a = 1\n\n    def m():\n        return 1\n",
+        {"class_name": "User", "new_class_name": "Part", "members": ["m"], "collaborator_attribute": "_part"},
+        "first parameter must be self (parameter: members)",
+    ),
+    "dataclass-with-base": (
+        "convert_to_dataclass",
+        "class User(Base):\n    pass\n",
+        {"class_name": "User"},
+        "plain undecorated class without bases (parameter: class_name)",
+    ),
+    "preflight-class-missing": (
+        "convert_to_dataclass",
+        "value = 1\n",
+        {"class_name": "User"},
+        "Top-level class 'User' not found (parameter: class_name)",
+    ),
+    "pydantic-missing-guard": (
+        "convert_to_pydantic",
+        "class User:\n    def __init__(self, *, name: str):\n        self.name = name\n",
+        {"class_name": "User"},
+        "guard (parameter: class_name)",
+    ),
+    "superclass-member-missing": (
+        "extract_superclass",
+        "class User:\n    pass\n",
+        {"class_name": "User", "base_class_name": "Base", "members": ["m"]},
+        "(parameter: members)",
+    ),
+    "superclass-symtable-rejects": (
+        "extract_superclass",
+        "class User:\n    def m(self, a, a):\n        pass\n",
+        {"class_name": "User", "base_class_name": "Base", "members": ["m"]},
+        "duplicate argument",
+    ),
+    "function-to-method-member-bound": (
+        "convert_function_to_method",
+        "class User:\n    f = 1\n\ndef f(user):\n    return user\n",
+        {"function_name": "f", "class_name": "User"},
+        "already binds member 'f' (parameter: function_name)",
+    ),
+    "function-to-method-generic-class": (
+        "convert_function_to_method",
+        "class User[T]:\n    pass\n\ndef f(user):\n    return user\n",
+        {"function_name": "f", "class_name": "User"},
+        "type parameters (parameter: class_name)",
+    ),
+    "method-to-function-name-bound": (
+        "convert_method_to_function",
+        "f = 1\n\nclass User:\n    def f(self):\n        return 1\n",
+        {"class_name": "User", "method_name": "f"},
+        "already binds top-level name 'f' (parameter: method_name)",
+    ),
+    "method-to-function-no-instance": (
+        "convert_method_to_function",
+        "class User:\n    def f(self):\n        return 1\n\nUser.f()\n",
+        {"class_name": "User", "method_name": "f"},
+        "does not supply an instance argument (parameter: method_name)",
+    ),
+    "source-syntax-error": (
+        "convert_to_dataclass",
+        "def broken(:\n",
+        {"class_name": "User"},
+        "as Python source (line 1, column",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_REFUSAL_CASES))
+@pytest.mark.asyncio
+async def test_converter_input_refusals_reach_the_caller(tmp_path: Path, case: str) -> None:
+    """Each converter's caller mistake crosses the tool boundary as INVALID_INPUT with its reason."""
+    tool_name, source, arguments, reason = _REFUSAL_CASES[case]
+    target = tmp_path / "models.py"
+    target.write_text(source, encoding="utf-8")
+    config = MagicMock()
+    config.workspace_root = tmp_path
+    pyright = AsyncMock()
+    jedi = AsyncMock()
+    jedi.get_references.return_value = []
+    pyright.get_hover.return_value = None if case == "typeddict-no-hover" else _type_info("(x) -> provider-secret")
+    if case == "method-to-function-no-instance":
+        pyright.get_references.return_value = [make_location(str(target), 1, 8), make_location(str(target), 4, 5)]
+    registry = MagicMock()
+    registry.get_backends = AsyncMock(
+        return_value=WorkspaceBackends(config=config, pyright=pyright, jedi=jedi, rope=MagicMock())
+    )
+    context = SimpleNamespace(
+        request_context=SimpleNamespace(
+            lifespan_context=MultiWorkspaceContext(registry=registry, cli_workspace_root=None),
+            session=MagicMock(),
+        )
+    )
+    tool = next(tool for tool in build_tools("refactoring") if tool.name == tool_name)
+
+    with pytest.raises(ToolError) as raised:
+        await tool.fn(context, file_path=str(target), **arguments)
+
+    message = str(raised.value)
+    assert message.startswith("[INVALID_INPUT] ")
+    assert reason in message
+    assert "provider-secret" not in message
+    assert "Failure ID" not in message
+    assert target.read_text(encoding="utf-8") == source

@@ -14,7 +14,7 @@ import libcst as cst
 import pytest
 from libcst.metadata import CodeRange, PositionProvider
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import TextEdit
 from python_refactor_mcp.util import cst_apply as cst_apply_module
 from python_refactor_mcp.util.cst_apply import (
@@ -61,8 +61,8 @@ class _PositionAwareRename(cst.CSTTransformer):
 
 
 def test_parse_module_wraps_syntax_errors_with_file_context() -> None:
-    """A LibCST parser error becomes a ``BackendError`` mentioning the file."""
-    with pytest.raises(BackendError, match="Failed to parse /tmp/oops.py"):
+    """A LibCST parser error becomes a ``ToolInputError`` mentioning the file."""
+    with pytest.raises(ToolInputError, match="Failed to parse /tmp/oops.py"):
         parse_module("def broken(:\n", "/tmp/oops.py")
 
 
@@ -180,9 +180,9 @@ def test_apply_cst_transformer_rejects_drift_since_semantic_snapshot(
 
 
 def test_apply_cst_transformer_missing_file_raises(tmp_path: Path) -> None:
-    """A missing file surfaces as a ``BackendError`` with read-error context."""
+    """A missing file surfaces as a ``ToolInputError`` with read-error context."""
     missing = tmp_path / "nope.py"
-    with pytest.raises(BackendError, match="Cannot read file for CST transform"):
+    with pytest.raises(ToolInputError, match="Cannot read file for CST transform"):
         apply_cst_transformer(str(missing), _NoopTransformer(), apply=False)
 
 
@@ -233,11 +233,11 @@ def test_apply_cst_transformer_batch_factory_invoked_per_file(tmp_path: Path) ->
 
 
 def test_apply_cst_transformer_propagates_parse_errors(tmp_path: Path) -> None:
-    """A file that fails to parse surfaces as a ``BackendError`` mentioning it."""
+    """A file that fails to parse surfaces as a ``ToolInputError`` mentioning it."""
     target = tmp_path / "broken.py"
     target.write_text("def oops(:\n", encoding="utf-8")  # syntax error
 
-    with pytest.raises(BackendError, match=r"Failed to parse .*broken\.py"):
+    with pytest.raises(ToolInputError, match=r"Failed to parse .*broken\.py"):
         apply_cst_transformer(str(target), _NoopTransformer(), apply=False)
 
 
@@ -249,7 +249,7 @@ def test_apply_cst_transformer_batch_preflights_every_file(tmp_path: Path) -> No
     first.write_text(original, encoding="utf-8")
     broken.write_text("def oops(:\n", encoding="utf-8")
 
-    with pytest.raises(BackendError, match=r"Failed to parse .*broken\.py"):
+    with pytest.raises(ToolInputError, match=r"Failed to parse .*broken\.py"):
         apply_cst_transformer_batch(
             [str(first), str(broken)],
             lambda _path: _RenameNameTransformer(old="x", new="renamed"),

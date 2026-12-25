@@ -7,7 +7,7 @@ assignments into a freshly-created base class inserted immediately before the
 source class, and adds the new base to the source class's bases.
 
 Only plain ``def`` methods and class-level assignments hoist. The transformer
-raises :class:`BackendError` for unsupported member kinds — ``@classmethod`` /
+raises :class:`ToolInputError` for unsupported member kinds — ``@classmethod`` /
 ``@staticmethod`` / ``@property`` methods, ``__slots__``, and anything not found
 as a direct member of the class body (which includes ``__init__``-assigned
 instance attributes, since those are not class-level statements).
@@ -20,7 +20,7 @@ import symtable
 import libcst as cst
 
 from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import apply_cst_transformer
 
@@ -83,16 +83,24 @@ class ExtractSuperclassTransformer(cst.CSTTransformer):
             if isinstance(statement, cst.ClassDef) and statement.name.value == self._source_class
         ]
         if len(source_definitions) > 1:
-            raise BackendError(
+            raise ToolInputError(
                 f"Multiple top-level class definitions named {self._source_class!r}; "
-                "extract_superclass requires exactly one"
+                "extract_superclass requires exactly one (parameter: class_name)"
             )
         if len(source_definitions) != 1:
             return True
         if self._base_class_name == self._source_class:
-            raise BackendError("The new base class name must differ from the source class name")
+            raise ToolInputError(
+                "The new base class name must differ from the source class name"
+                " (parameter: base_class_name)"
+            )
 
-        module_symbols = symtable.symtable(node.code, "<extract_superclass>", "exec")
+        try:
+            module_symbols = symtable.symtable(node.code, "<extract_superclass>", "exec")
+        except SyntaxError as exc:
+            raise ToolInputError(
+                f"Cannot analyze module bindings: {exc.msg} (line {exc.lineno}) (parameter: file_path)"
+            ) from exc
         bound_names = {
             name
             for name in module_symbols.get_identifiers()
@@ -103,9 +111,9 @@ class ExtractSuperclassTransformer(cst.CSTTransformer):
             )
         }
         if self._base_class_name in bound_names:
-            raise BackendError(
+            raise ToolInputError(
                 f"Cannot create base class {self._base_class_name!r}: "
-                "the name is already bound at module scope"
+                "the name is already bound at module scope (parameter: base_class_name)"
             )
         return True
 
@@ -126,9 +134,9 @@ class ExtractSuperclassTransformer(cst.CSTTransformer):
 
         block = updated_node.body
         if not isinstance(block, cst.IndentedBlock):
-            raise BackendError(
+            raise ToolInputError(
                 f"Cannot extract superclass from one-line class {self._source_class!r}; "
-                "expand its body first"
+                "expand its body first (parameter: class_name)"
             )
 
         requested = set(self._requested)
@@ -142,22 +150,23 @@ class ExtractSuperclassTransformer(cst.CSTTransformer):
                 remaining.append(statement)
                 continue
             if name == "__slots__":
-                raise BackendError(f"Cannot hoist {name!r}: __slots__ is not supported")
+                raise ToolInputError(f"Cannot hoist {name!r}: __slots__ is not supported (parameter: members)")
             if isinstance(statement, cst.FunctionDef):
                 for decorator in statement.decorators:
                     rejected = _decorator_base_name(decorator)
                     if rejected in _REJECTED_DECORATORS:
-                        raise BackendError(
+                        raise ToolInputError(
                             f"Cannot hoist {name!r}: @{rejected}-decorated members are not supported"
+                            " (parameter: members)"
                         )
             found.add(name)
             hoisted.append(statement)
 
         missing = requested - found
         if missing:
-            raise BackendError(
+            raise ToolInputError(
                 f"Member(s) not found as hoistable members of class {self._source_class!r}: "
-                f"{sorted(missing)}"
+                f"{sorted(missing)} (parameter: members)"
             )
 
         new_base = cst.ClassDef(
@@ -185,20 +194,20 @@ async def extract_superclass(
 ) -> RefactorResult:
     """Pull *members* of *class_name* up into a new *base_class_name*.
 
-    Defaults to preview mode (``apply=False``). Raises :class:`BackendError`
+    Defaults to preview mode (``apply=False``). Raises :class:`ToolInputError`
     when *members* is empty, the class is absent, a member is not a hoistable
     class-level member, or a member is an unsupported kind.
     """
     if not members:
-        raise BackendError("extract_superclass requires at least one member to hoist")
+        raise ToolInputError("extract_superclass requires at least one member to hoist (parameter: members)")
     if len(set(members)) != len(members):
-        raise BackendError("extract_superclass members must not contain duplicates")
+        raise ToolInputError("extract_superclass members must not contain duplicates (parameter: members)")
 
     transformer = ExtractSuperclassTransformer(class_name, base_class_name, members)
     edits, files_affected = apply_cst_transformer(file_path, transformer, apply=apply)
 
     if not transformer.class_found:
-        raise BackendError(f"Class {class_name!r} not found in {file_path}")
+        raise ToolInputError(f"Class {class_name!r} not found in {file_path} (parameter: class_name)")
 
     description = (
         f"Extracted superclass {base_class_name} from {class_name} "

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import libcst as cst
 from libcst.metadata import CodePosition, MetadataWrapper, PositionProvider
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import (
     apply_cst_transformer,
@@ -108,9 +108,11 @@ def _constructor_fields(
     positions: dict[cst.CSTNode, object],
 ) -> tuple[_FieldPlan, ...]:
     if source_class.decorators or source_class.bases or source_class.keywords:
-        raise BackendError("convert_to_dataclass requires a plain undecorated class without bases")
+        raise ToolInputError(
+            "convert_to_dataclass requires a plain undecorated class without bases (parameter: class_name)"
+        )
     if not isinstance(source_class.body, cst.IndentedBlock):
-        raise BackendError("convert_to_dataclass does not support one-line class bodies")
+        raise ToolInputError("convert_to_dataclass does not support one-line class bodies (parameter: class_name)")
 
     constructors = [
         statement
@@ -118,12 +120,14 @@ def _constructor_fields(
         if isinstance(statement, cst.FunctionDef) and statement.name.value == "__init__"
     ]
     if len(constructors) != 1:
-        raise BackendError("convert_to_dataclass requires exactly one __init__ method")
+        raise ToolInputError("convert_to_dataclass requires exactly one __init__ method (parameter: class_name)")
     constructor = constructors[0]
     if constructor.decorators or constructor.asynchronous is not None:
-        raise BackendError("convert_to_dataclass does not support decorated or async __init__ methods")
+        raise ToolInputError(
+            "convert_to_dataclass does not support decorated or async __init__ methods (parameter: class_name)"
+        )
     if not isinstance(constructor.body, cst.IndentedBlock):
-        raise BackendError("convert_to_dataclass does not support one-line __init__ bodies")
+        raise ToolInputError("convert_to_dataclass does not support one-line __init__ bodies (parameter: class_name)")
 
     params = constructor.params
     if (
@@ -132,24 +136,30 @@ def _constructor_fields(
         or params.star_arg is not cst.MaybeSentinel.DEFAULT
         or params.star_kwarg is not None
     ):
-        raise BackendError(
+        raise ToolInputError(
             "convert_to_dataclass does not support positional-only, keyword-only, or variadic parameters"
+            " (parameter: class_name)"
         )
     if not params.params or params.params[0].name.value != "self":
-        raise BackendError("convert_to_dataclass requires self as the first constructor parameter")
+        raise ToolInputError(
+            "convert_to_dataclass requires self as the first constructor parameter (parameter: class_name)"
+        )
 
     if contains_comment(constructor):
-        raise BackendError("convert_to_dataclass refuses constructors containing comments")
+        raise ToolInputError("convert_to_dataclass refuses constructors containing comments (parameter: class_name)")
 
     assignment_names: list[str] = []
     assignment_annotations: dict[str, cst.Annotation] = {}
     for statement in constructor.body.body:
         assignment = _simple_self_assignment(statement)
         if assignment is None:
-            raise BackendError("convert_to_dataclass only supports ordered direct self.field = field assignments")
+            raise ToolInputError(
+                "convert_to_dataclass only supports ordered direct self.field = field assignments"
+                " (parameter: class_name)"
+            )
         name, annotation = assignment
         if name in assignment_names:
-            raise BackendError(f"Constructor assigns field {name!r} more than once")
+            raise ToolInputError(f"Constructor assigns field {name!r} more than once (parameter: class_name)")
         assignment_names.append(name)
         if annotation is not None:
             assignment_annotations[name] = annotation
@@ -157,9 +167,9 @@ def _constructor_fields(
     constructor_params = list(params.params[1:])
     parameter_names = [param.name.value for param in constructor_params]
     if assignment_names != parameter_names:
-        raise BackendError(
+        raise ToolInputError(
             "Constructor assignments must match parameter order exactly; "
-            f"parameters={parameter_names!r}, assignments={assignment_names!r}"
+            f"parameters={parameter_names!r}, assignments={assignment_names!r} (parameter: class_name)"
         )
 
     existing_names: set[str] = set()
@@ -171,12 +181,16 @@ def _constructor_fields(
             existing_names.add(existing_name)
     duplicate_fields = existing_names.intersection(parameter_names)
     if duplicate_fields:
-        raise BackendError(f"Class already defines field member(s): {sorted(duplicate_fields)!r}")
+        raise ToolInputError(
+            f"Class already defines field member(s): {sorted(duplicate_fields)!r} (parameter: class_name)"
+        )
 
     fields: list[_FieldPlan] = []
     for param in constructor_params:
         if is_mutable_default(param.default):
-            raise BackendError(f"Mutable default for {param.name.value!r} requires an explicit default_factory")
+            raise ToolInputError(
+                f"Mutable default for {param.name.value!r} requires an explicit default_factory (parameter: class_name)"
+            )
         position = positions.get(param.name)
         if not isinstance(position, CodePosition):
             raise BackendError(f"Cannot resolve source position for parameter {param.name.value!r}")
@@ -229,11 +243,15 @@ def _normalize_inferred_annotation(field_name: str, type_string: str) -> cst.Bas
     if candidate.startswith("builtins."):
         candidate = candidate.removeprefix("builtins.")
     if candidate in {"", "Any", "Unknown", "Unbound", "unknown"} or "Unknown" in candidate:
-        raise BackendError(f"Pyright could not infer a concrete type for field {field_name!r}")
+        raise ToolInputError(
+            f"Pyright could not infer a concrete type for field {field_name!r} (parameter: class_name)"
+        )
     try:
         return cst.parse_expression(candidate)
     except cst.ParserSyntaxError as exc:
-        raise BackendError(f"Pyright returned an unusable type for field {field_name!r}: {type_string!r}") from exc
+        raise ToolInputError(
+            f"Pyright returned an unusable type for field {field_name!r} (parameter: class_name)"
+        ) from exc
 
 
 class ConvertToDataclassTransformer(cst.CSTTransformer):
@@ -313,7 +331,7 @@ async def convert_to_dataclass(
     Defaults to preview mode. The eligible constructor shape is deliberately
     narrow: ordered direct ``self.field = field`` assignments with ordinary
     positional-or-keyword parameters. Pyright supplies any missing parameter
-    annotations. Unsupported source shapes raise :class:`BackendError` without
+    annotations. Unsupported source shapes raise :class:`ToolInputError` without
     modifying the file.
     """
     source_snapshot = read_cst_source_snapshot(file_path)
