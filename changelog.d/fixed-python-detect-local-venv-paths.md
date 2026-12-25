@@ -1,1 +1,0 @@
-- **Fixed:** Windows Python discovery skips UNC and device-namespace virtual environment paths from Poetry or `VIRTUAL_ENV` before probing and continues to the next interpreter source. Use a local absolute path to select a virtual environment through either setting.
