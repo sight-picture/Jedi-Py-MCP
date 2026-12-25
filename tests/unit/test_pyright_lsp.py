@@ -1414,15 +1414,16 @@ async def test_start_and_restart_record_server_capabilities(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_initialize_does_not_declare_publish_diagnostics(tmp_path: Path) -> None:
-    """Diagnostics are pulled, so the handshake must not advertise support for pushed ones."""
+async def test_initialize_declares_only_unnecessary_diagnostic_tag_support(tmp_path: Path) -> None:
+    """Pyright sends unused hints only with tag 1 declared; no pushed-diagnostic feature is claimed."""
     backend, _ = _startable_harness(tmp_path, {"initialize": _initialize_reply({})})
 
     await backend.start()
 
     method, params = backend.fakes[-1].requests[0]
     assert method == "initialize"
-    assert "publishDiagnostics" not in cast(Any, params)["capabilities"]["textDocument"]
+    declared = cast(Any, params)["capabilities"]["textDocument"]["publishDiagnostics"]
+    assert declared == {"tagSupport": {"valueSet": [1]}}
 
 
 @pytest.mark.asyncio
@@ -1593,6 +1594,24 @@ def _diagnostic_item(message: str) -> JSONDict:
         "message": message,
         "severity": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_only_the_hint_pull_returns_hint_diagnostics(tmp_path: Path) -> None:
+    """Hints reach dead-code detection only; a public pull that passes one through turns this red."""
+    items: list[JSONValue] = [_diagnostic_item("broken"), {**_diagnostic_item("unused"), "severity": 4}]
+    client = FakeLSPClient(responses={"textDocument/diagnostic": {"result": {"kind": "full", "items": items}}})
+    backend, sample = _diagnostics_harness(tmp_path, client)
+
+    single = await backend.get_diagnostics(str(sample))
+    batch = await backend.get_diagnostics_many([str(sample)])
+    scan = await backend.get_diagnostics_many([str(sample)], close_opened=True)
+    with_hints = await backend.get_diagnostics_with_hints_many([str(sample)], concurrency=1)
+
+    assert [item.message for item in single] == ["broken"]
+    for public in (batch, scan):
+        assert [[item.message for item in cast(Any, slot)] for slot in public] == [["broken"]]
+    assert [sorted(item.message for item in cast(Any, slot)) for slot in with_hints] == [["broken", "unused"]]
 
 
 @pytest.mark.asyncio

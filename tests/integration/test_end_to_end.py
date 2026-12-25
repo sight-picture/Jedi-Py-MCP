@@ -1097,3 +1097,26 @@ async def test_diagnostics_see_dependency_edited_on_disk(
         assert batch == [[]]
     finally:
         await backend.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_dead_code_detection_reports_an_unused_local_by_default(
+    mcp_session: ClientSession,
+    sample_workspace: Path,
+) -> None:
+    """With no Pyright configuration an unused local is dead code, and stays out of get_diagnostics."""
+    path = sample_workspace / "src" / "unused_local.py"
+    path.write_text(
+        "import os\n\n\ndef compute(ignored: int) -> int:\n    leftover = 1\n    return 2\n",
+        encoding="utf-8",
+    )
+
+    dead = await mcp_session.call_tool("dead_code_detection", {"file_path": str(path)})
+    diagnostics = await mcp_session.call_tool("get_diagnostics", {"file_path": str(path)})
+
+    assert dead.is_error is not True, dead.content
+    payload = dead.structured_content
+    assert isinstance(payload, dict)
+    from_diagnostics = [item for item in payload["items"] if item["reason"] == "unused diagnostic"]
+    assert [(item["name"], item["kind"]) for item in from_diagnostics] == [("leftover", "variable")]
+    assert _unwrap_result_payload(diagnostics.structured_content) == []

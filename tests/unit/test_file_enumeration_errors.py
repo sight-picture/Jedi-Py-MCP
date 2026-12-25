@@ -236,7 +236,7 @@ async def test_target_metadata_at_search_and_outline_tool_boundaries(
     scope: str, state: str, tool_name: str,
 ) -> None:
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = []
     registered = WorkspaceRegistry()
     await registered.set_roots([workspace.root])
@@ -469,7 +469,7 @@ async def test_symbol_scans_keep_readable_candidates_and_report_denied_test_name
 ) -> None:
     denied_walk[1](workspace.denied)
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = []
 
     result = await tool(pyright, make_config(workspace.root), exclude_test_files=True)
