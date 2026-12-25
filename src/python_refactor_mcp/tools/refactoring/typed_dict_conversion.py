@@ -54,7 +54,6 @@ class _ReturnField:
 class _TypedDictPlan:
     """Validated facts needed to rewrite one function."""
 
-    function_name: str
     typed_dict_name: str
     fields: tuple[tuple[str, cst.BaseExpression], ...]
     base: cst.BaseExpression
@@ -317,25 +316,20 @@ def _typed_dict_base(
 
 
 class ConvertToTypedDictTransformer(cst.CSTTransformer):
-    """Apply a validated TypedDict plan to one top-level function."""
+    """Apply a validated TypedDict plan to the resolved top-level function."""
 
-    def __init__(self, plan: _TypedDictPlan) -> None:
+    def __init__(self, target: cst.FunctionDef, plan: _TypedDictPlan) -> None:
         super().__init__()
+        self._target = target
         self._plan = plan
-        self._function_depth = 0
         self.function_found = False
-
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> None:  # noqa: N802
-        self._function_depth += 1
 
     def leave_FunctionDef(  # noqa: N802
         self,
         original_node: cst.FunctionDef,
         updated_node: cst.FunctionDef,
     ) -> cst.FunctionDef:
-        is_target = self._function_depth == 1 and original_node.name.value == self._plan.function_name
-        self._function_depth -= 1
-        if not is_target:
+        if original_node is not self._target:
             return updated_node
         self.function_found = True
         return updated_node.with_changes(returns=cst.Annotation(annotation=cst.Name(self._plan.typed_dict_name)))
@@ -402,13 +396,12 @@ async def convert_to_typeddict(
     base, import_statement = _typed_dict_base(module, bindings)
     ordered_names = tuple(field.name for field in return_fields[0])
     plan = _TypedDictPlan(
-        function_name=function_name,
         typed_dict_name=typed_dict_name,
         fields=tuple((name, annotations[name]) for name in ordered_names),
         base=base,
         import_statement=import_statement,
     )
-    transformer = ConvertToTypedDictTransformer(plan)
+    transformer = ConvertToTypedDictTransformer(function, plan)
     edits, files_affected = apply_cst_transformer(
         file_path,
         transformer,
