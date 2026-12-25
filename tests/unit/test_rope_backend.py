@@ -2053,6 +2053,12 @@ _TWO_DEFS = "def f(a, b=2):\n    return b\ndef f(a, b=3):\n    return b\nf(1)\n"
 @pytest.mark.parametrize(
     ("source", "needle", "delta", "message"),
     [
+        pytest.param("def f(a, b=2, *r):\n    return b\nf(1)\n", "b=2", 0, r"\*args", id="varargs"),
+        pytest.param("def f(a, *, b=2):\n    return b\nf(1)\n", "b=2", 0, "keyword-only", id="keyword-only-target"),
+        pytest.param(
+            "def f(a, b=2, *, c=3):\n    return b\nf(1)\n", "b=2", 0, "keyword-only", id="keyword-only-neighbour"
+        ),
+        pytest.param("def f(a, /, b=2):\n    return b\nf(1)\n", "b=2", 0, "positional-only", id="positional-only"),
         pytest.param(_TWO_DEFS, "b=2", 0, "same name", id="duplicate-def-cursor-in-header"),
         pytest.param(_TWO_DEFS, "return b", 7, "same name", id="duplicate-def-cursor-in-body"),
     ],
@@ -2077,3 +2083,19 @@ async def test_inline_method_refuses_a_result_that_does_not_compile(tmp_path: Pa
         await _run_at(tmp_path, source, "f(a", 0, "inline_method")
 
     assert (tmp_path / "m.py").read_bytes() == source.encode("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_transaction_inline_step_refuses_and_names_the_transaction(tmp_path: Path) -> None:
+    """A transaction step reaching a refused signature aborts and leaves the file as it was."""
+    source = "def f(a, b=2, *, c=3):\n    return b\nf(1)\n"
+    (tmp_path / "m.py").write_text(source, encoding="utf-8")
+    backend = RopeBackend(_config(tmp_path))
+    backend.initialize()
+    step = {"file_path": str(tmp_path / "m.py"), "line": 0, "character": 9}
+
+    result = await backend.apply_transaction([("inline_method", step)])
+
+    assert result["committed"] is False
+    assert re.search("refactor_transaction.*keyword-only", result["error"])
+    _assert_untouched(tmp_path, {"m.py": source})

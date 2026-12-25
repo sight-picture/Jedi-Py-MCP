@@ -151,3 +151,17 @@ Newly rejected with `ToolInputError`: an invalid `parameter_name` or `default_va
 ### Limits
 
 These tools now reach disk for targets that previously produced unparseable output, with rope's body analysis unchanged: it does not check that a replaced expression or the default means the same at definition time (for example a default that names a parameter raises `NameError` on import).
+
+## Addendum: parameter inlining on signatures rope cannot represent (introduce-inline-parameter-kwonly)
+
+### Context
+
+Inlining a parameter of a function with `*args`, keyword-only or positional-only parameters wrote unparseable headers, lost the `/`, or failed with a generic `RopeError`.
+
+### Decision
+
+`inline_parameter`, and `inline_variable`, `inline_method` and `refactor_transaction` steps that reach a parameter, refuse such targets with `ToolInputError` naming the calling tool. `introduce_parameter` supports them (previous addendum). This supersedes the "Out of scope" line of the keyword-only and positional-only addendum.
+
+### Migration
+
+Newly rejected: inlining a parameter of a function with `*args`, `*` or `/`. Add the argument at the call sites by hand.

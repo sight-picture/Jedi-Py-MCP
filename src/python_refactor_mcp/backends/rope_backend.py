@@ -233,7 +233,9 @@ def _build_operation_changers(operations: list[SignatureOperation]) -> list[list
     return built
 
 
-def _separator_parameters_error(function_ast: ast.FunctionDef) -> ToolInputError | None:
+def _separator_parameters_error(
+    function_ast: ast.FunctionDef | ast.AsyncFunctionDef, tool: str
+) -> ToolInputError | None:
     """Explain why rope cannot re-emit a header with keyword-only or positional-only parameters, or return ``None``.
 
     rope's ``DefinitionInfo`` has no representation for the ``*`` and ``/``
@@ -250,7 +252,7 @@ def _separator_parameters_error(function_ast: ast.FunctionDef) -> ToolInputError
     else:
         return None
     return ToolInputError(
-        f"change_signature does not support functions with {kind} parameters: rope cannot rewrite their "
+        f"{tool} does not support functions with {kind} parameters: rope cannot rewrite their "
         f"header (it has no representation for the `{separator}` separator) (parameter: line)"
     )
 
@@ -529,19 +531,40 @@ def _require_compilable(source: str, tool: str) -> None:
             ) from exc
 
 
+def _inline_target_error(
+    function_ast: ast.FunctionDef | ast.AsyncFunctionDef, tool: str
+) -> ToolInputError | None:
+    """Explain why rope cannot inline a parameter of *function_ast*, or return ``None``."""
+    if function_ast.args.vararg is not None:
+        return ToolInputError(
+            f"{tool} does not support functions with *args: rope cannot represent their signature "
+            "(parameter: line)"
+        )
+    return _separator_parameters_error(function_ast, tool)
+
+
 def _inline_changes(project: Project, resource: Resource, offset: int, tool: str) -> ChangeSet:
     """Plan rope's inline at *offset* for *tool*; every inline entry point goes through here.
 
     For a parameter, rope keeps it in the signature but rebuilds the header without
-    annotations or type parameters, so the original headers are put back. No result
-    is returned unless it compiles.
+    annotations or type parameters, so the original headers are put back, and
+    signatures rope cannot represent are refused. No result is returned unless it compiles.
     """
     source = cast(File, resource).read()
-    refactoring: Any = create_inline(project, resource, offset)
+    try:
+        refactoring: Any = create_inline(project, resource, offset)
+    except RopeRefactoringError as exc:
+        # rope does not resolve a keyword-only parameter at all.
+        declaring = parameter_def_at(source, offset)
+        if declaring is not None and (error := _inline_target_error(declaring, tool)) is not None:
+            raise error from exc
+        raise
     is_parameter = refactoring.get_kind() == "parameter"
     if is_parameter:
         # The function rope rewrites; for a redefined name it can differ from the one declaring the parameter.
         resolved = refactoring.signature.pyname.get_object().get_ast()
+        if (error := _inline_target_error(resolved, tool)) is not None:
+            raise error
         declaring = parameter_def_at(source, offset)
         if declaring is not None and declaring.lineno != resolved.lineno:
             raise ToolInputError(
@@ -1448,7 +1471,7 @@ class RopeBackend:
                     "their header (it emits an unparseable `*args=<default>` and shifts the "
                     "defaults before it) (parameter: line)"
                 )
-            if (separator_error := _separator_parameters_error(pyfunction.get_ast())) is not None:
+            if (separator_error := _separator_parameters_error(pyfunction.get_ast(), "change_signature")) is not None:
                 raise separator_error
             renames = _simulate_signature_operations(
                 DefinitionInfo.read(pyfunction), pyfunction.get_ast(), operations, changers_by_operation,
