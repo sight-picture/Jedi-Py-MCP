@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import TextIO
@@ -106,6 +107,9 @@ def main() -> None:
             raise SystemExit(f"Workspace root does not exist or is not a directory: {resolved}")
         workspace_root = str(resolved)
 
+    # Windows searches the working directory (the workspace) for executables before PATH,
+    # here and in child processes, unless this variable is set. It has no effect elsewhere.
+    os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
     _install_stderr_diagnostics()
     run_server(workspace_root)
 

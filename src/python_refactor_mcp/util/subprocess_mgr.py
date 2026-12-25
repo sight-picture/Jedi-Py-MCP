@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import sys
 
 from python_refactor_mcp.errors import PyrightError
 
@@ -31,7 +33,11 @@ class SubprocessManager:
         return self._process
 
     async def start(self, command: list[str]) -> asyncio.subprocess.Process:
-        """Start a subprocess with stdio pipes."""
+        """Start a subprocess with stdio pipes, in the server interpreter's directory.
+
+        The caller's working directory is the workspace. A child started there would import
+        (``python -m``) or execute (Windows executable search) files found in it.
+        """
         if self._process is not None:
             raise PyrightError("LSP subprocess is already running.")
         if not command:
@@ -42,6 +48,7 @@ class SubprocessManager:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=os.path.dirname(sys.executable),
         )
 
         if self._process.stdout is None or self._process.stdin is None or self._process.stderr is None:

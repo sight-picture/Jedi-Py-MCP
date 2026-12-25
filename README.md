@@ -24,7 +24,7 @@ Production-oriented Python MCP server for code analysis and refactoring, combini
 
 ```powershell
 python -m pip install -e ".[dev]"
-python -m python_refactor_mcp C:\path\to\python\project
+python -P -m python_refactor_mcp C:\path\to\python\project
 ```
 
 - Full installation, build, and MCP client configuration: [`docs/setup.md`](docs/setup.md)
