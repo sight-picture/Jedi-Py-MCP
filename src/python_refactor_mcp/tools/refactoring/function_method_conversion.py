@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal
 import libcst as cst
 from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.tools.analysis.references import find_references
 from python_refactor_mcp.util.cst_apply import (
@@ -51,8 +51,11 @@ def _read_source(file_path: str) -> _SourceFacts:
     positions = dict(wrapper.resolve(PositionProvider))
     try:
         symbols = symtable.symtable(snapshot.source, file_path, "exec")
-    except SyntaxError as exc:  # pragma: no cover - LibCST normally reports first
-        raise BackendError(f"Cannot build symbol table for {file_path}: {exc}") from exc
+    except SyntaxError as exc:
+        raise ToolInputError(
+            f"Cannot build symbol table for {file_path}: {exc.msg} (line {exc.lineno})"
+            " (parameter: file_path)"
+        ) from exc
     return _SourceFacts(
         snapshot=snapshot,
         module=module,
@@ -75,10 +78,16 @@ def _top_level_function(module: cst.Module, function_name: str) -> cst.FunctionD
         if isinstance(statement, cst.FunctionDef) and statement.name.value == function_name
     ]
     if len(matches) != 1:
-        raise BackendError(f"Expected exactly one top-level function named {function_name!r}; found {len(matches)}")
+        raise ToolInputError(
+            f"Expected exactly one top-level function named {function_name!r}; found {len(matches)}"
+            " (parameter: function_name)"
+        )
     function = matches[0]
     if function.decorators:
-        raise BackendError("Function/method conversion does not support decorated functions")
+        raise ToolInputError(
+            "Function/method conversion does not support decorated functions"
+            " (parameter: function_name)"
+        )
     return function
 
 
@@ -89,12 +98,21 @@ def _top_level_class(module: cst.Module, class_name: str) -> cst.ClassDef:
         if isinstance(statement, cst.ClassDef) and statement.name.value == class_name
     ]
     if len(matches) != 1:
-        raise BackendError(f"Expected exactly one top-level class named {class_name!r}; found {len(matches)}")
+        raise ToolInputError(
+            f"Expected exactly one top-level class named {class_name!r}; found {len(matches)}"
+            " (parameter: class_name)"
+        )
     source_class = matches[0]
     if source_class.decorators or source_class.bases or source_class.keywords:
-        raise BackendError("Function/method conversion requires a plain undecorated class without bases")
+        raise ToolInputError(
+            "Function/method conversion requires a plain undecorated class without bases"
+            " (parameter: class_name)"
+        )
     if not isinstance(source_class.body, cst.IndentedBlock):
-        raise BackendError("Function/method conversion does not support one-line class bodies")
+        raise ToolInputError(
+            "Function/method conversion does not support one-line class bodies"
+            " (parameter: class_name)"
+        )
     return source_class
 
 
@@ -107,22 +125,25 @@ def _direct_method(source_class: cst.ClassDef, method_name: str) -> cst.Function
         if isinstance(statement, cst.FunctionDef) and statement.name.value == method_name
     ]
     if len(matches) != 1:
-        raise BackendError(f"Expected exactly one direct method named {method_name!r}; found {len(matches)}")
+        raise ToolInputError(
+            f"Expected exactly one direct method named {method_name!r}; found {len(matches)}"
+            " (parameter: method_name)"
+        )
     method = matches[0]
     if method.decorators:
-        raise BackendError("Function/method conversion does not support decorated methods")
+        raise ToolInputError("Function/method conversion does not support decorated methods (parameter: method_name)")
     return method
 
 
-def _receiver_parameter(function: cst.FunctionDef) -> tuple[str, bool]:
+def _receiver_parameter(function: cst.FunctionDef, parameter: str) -> tuple[str, bool]:
     positional_only = list(function.params.posonly_params)
     ordinary = list(function.params.params)
     parameters = [*positional_only, *ordinary]
     if not parameters:
-        raise BackendError("Conversion target must accept a positional receiver parameter")
+        raise ToolInputError(f"Conversion target must accept a positional receiver parameter (parameter: {parameter})")
     receiver = parameters[0]
     if receiver.default is not None:
-        raise BackendError("The receiver parameter cannot have a default value")
+        raise ToolInputError(f"The receiver parameter cannot have a default value (parameter: {parameter})")
     return (receiver.name.value, bool(positional_only))
 
 
@@ -150,6 +171,7 @@ async def _semantic_call_positions(
     jedi: JediBackend,
     file_path: str,
     definition_position: _Position,
+    parameter: str,
 ) -> set[_Position]:
     references = await find_references(
         pyright,
@@ -177,9 +199,9 @@ async def _semantic_call_positions(
         }
     )
     if external:
-        raise BackendError(
+        raise ToolInputError(
             "Function/method conversion currently requires all references to be in the "
-            f"definition file; found external references in {external!r}"
+            f"definition file; found external references in {external!r} (parameter: {parameter})"
         )
 
     positions = {(location.range.start.line, location.range.start.character) for location in references.references}
@@ -237,9 +259,9 @@ def _validate_call_sites(
     MetadataWrapper(facts.module, unsafe_skip_copy=True).visit(collector)
     unsupported = sorted(reference_positions - collector.supported_positions)
     if unsupported:
-        raise BackendError(
+        raise ToolInputError(
             "Function/method conversion only supports direct call references; "
-            f"unsupported references at {unsupported!r}"
+            f"unsupported references at {unsupported!r} (parameter: {expected_shape}_name)"
         )
 
 
@@ -262,7 +284,10 @@ def _pop_receiver_argument(
             if index == len(arguments) - 1 and remaining:
                 remaining[-1] = remaining[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
             return (arguments[index].value, tuple(remaining))
-    raise BackendError(f"A call does not supply receiver parameter {receiver_name!r} as a direct argument")
+    raise ToolInputError(
+        f"A call does not supply receiver parameter {receiver_name!r} as a direct argument"
+        " (parameter: function_name)"
+    )
 
 
 def _attribute_receiver(expression: cst.BaseExpression) -> cst.BaseExpression:
@@ -398,7 +423,10 @@ class _MethodToFunctionTransformer(cst.CSTTransformer):
 
         if isinstance(original_node.func.value, cst.Name) and original_node.func.value.value == self._class_name:
             if not updated_node.args:
-                raise BackendError("Unbound method call does not supply an instance argument")
+                raise ToolInputError(
+                    "Unbound method call does not supply an instance argument"
+                    " (parameter: method_name)"
+                )
             arguments = updated_node.args
         else:
             arguments = (cst.Arg(value=updated_node.func.value), *updated_node.args)
@@ -454,14 +482,19 @@ async def convert_function_to_method(
     facts = _read_source(file_path)
     function = _top_level_function(facts.module, function_name)
     source_class = _top_level_class(facts.module, class_name)
-    receiver_name, receiver_is_positional_only = _receiver_parameter(function)
+    receiver_name, receiver_is_positional_only = _receiver_parameter(function, "function_name")
+    if source_class.type_parameters is not None:
+        raise ToolInputError(
+            f"Cannot convert into generic class {class_name!r}: unsupported class "
+            "type parameters (parameter: class_name)"
+        )
     class_symbols = _class_symbol_table(
         facts.symbols,
         class_name,
         _node_position(facts.positions, source_class.name)[0] + 1,
     )
     if function_name in class_symbols.get_identifiers():
-        raise BackendError(f"Class {class_name!r} already binds member {function_name!r}")
+        raise ToolInputError(f"Class {class_name!r} already binds member {function_name!r} (parameter: function_name)")
 
     definition_position = _node_position(facts.positions, function.name)
     reference_positions = await _semantic_call_positions(
@@ -469,6 +502,7 @@ async def convert_function_to_method(
         jedi,
         file_path,
         definition_position,
+        "function_name",
     )
     _validate_call_sites(facts, reference_positions, "function")
     transformer = _FunctionToMethodTransformer(
@@ -510,9 +544,9 @@ async def convert_method_to_function(
     facts = _read_source(file_path)
     source_class = _top_level_class(facts.module, class_name)
     method = _direct_method(source_class, method_name)
-    _receiver_parameter(method)
+    _receiver_parameter(method, "method_name")
     if method_name in facts.symbols.get_identifiers():
-        raise BackendError(f"Module already binds top-level name {method_name!r}")
+        raise ToolInputError(f"Module already binds top-level name {method_name!r} (parameter: method_name)")
 
     definition_position = _node_position(facts.positions, method.name)
     reference_positions = await _semantic_call_positions(
@@ -520,6 +554,7 @@ async def convert_method_to_function(
         jedi,
         file_path,
         definition_position,
+        "method_name",
     )
     _validate_call_sites(facts, reference_positions, "method")
     transformer = _MethodToFunctionTransformer(method_name, class_name, reference_positions)
