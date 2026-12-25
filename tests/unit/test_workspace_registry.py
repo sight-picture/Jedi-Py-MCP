@@ -802,6 +802,7 @@ async def test_evict_uses_lru_within_the_explicit_class() -> None:
     await registry._evict_lru()
 
     assert set(registry._workspaces) == {new}
+    assert registry.get_known_roots() == [old, new]
 
 
 @pytest.mark.asyncio
@@ -829,7 +830,8 @@ async def test_get_backends_evicts_auto_discovered_workspace_before_explicit(tmp
 
     assert set(registry._workspaces) == {explicit, auto_two}
     first_auto.pyright.shutdown.assert_awaited_once()
-    assert {explicit, auto_one, auto_two} <= set(registry.get_known_roots())
+    assert registry.get_known_roots() == [explicit, auto_two]
+    assert registry._auto_roots == {auto_two}
 
 
 @pytest.mark.asyncio

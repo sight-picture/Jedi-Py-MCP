@@ -156,7 +156,8 @@ class WorkspaceRegistry:
         self._workspaces: dict[Path, WorkspaceBackends] = {}
         self._known_roots: list[Path] = []
         # Invariant: a subset of _known_roots. Roots found by marker discovery rather
-        # than registered through set_roots; they are evicted ahead of explicit roots.
+        # than registered through set_roots; they are evicted ahead of explicit roots, and
+        # each has a registered workspace: eviction forgets the root with it.
         self._auto_roots: set[Path] = set()
         # Unregistered backends still held by a request: shut down on their last release,
         # or by shutdown_all. Leases are only taken while registered, so none is added here.
@@ -403,6 +404,9 @@ class WorkspaceRegistry:
         evict_root, evict_backends = candidates[0]
         _LOGGER.info("Evicting LRU workspace: %s (last_accessed=%.1f)", evict_root, evict_backends.last_accessed)
         del self._workspaces[evict_root]
+        if evict_root in self._auto_roots:
+            self._auto_roots.remove(evict_root)
+            self._known_roots.remove(evict_root)
         for idle in self._retire([evict_backends]):
             await idle.shutdown()
 
