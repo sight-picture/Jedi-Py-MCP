@@ -1,6 +1,6 @@
 # dependabot-python-changelog — Supply release notes for automated Python updates
 
-**row:** `dependabot-python-changelog` · **pri:** `Medium` · **size:** `M` · **verified:** `1ca71cba8dbdcf3310e9d42d045da4faeb723c40`
+**row:** `dependabot-python-changelog` · **pri:** `Medium` · **size:** `M`
 
 ## Anchors
 
