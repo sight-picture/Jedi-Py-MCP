@@ -7,6 +7,8 @@ import copy
 import io
 import logging
 import os
+import sys
+import time
 import tokenize
 import unicodedata
 import warnings
@@ -17,7 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
-from rope.base import worder  # type: ignore[import-untyped]
+from rope.base import fscommands, worder  # type: ignore[import-untyped]
 from rope.base.change import (  # type: ignore[import-untyped]
     ChangeContents,
     ChangeSet,
@@ -133,6 +135,112 @@ def _relocated(path: str, source: str, target: str) -> str:
     if not _is_within(path, source):
         return path
     return target + path[len(source):]
+
+
+def _universal_newlines(text: str) -> str:
+    """Return *text* as a universal-newline read would, to compare it whatever its newline style."""
+    return io.StringIO(text, newline=None).read()
+
+
+def _decoded(data: bytes) -> str:
+    """Return file *data* as rope reads it: decoded, with universal newlines."""
+    return str(fscommands.file_data_to_unicode(data)[0])
+
+
+def _path_key(path: str) -> str:
+    """Return the key under which a path is tracked: case-folded where the filesystem is."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
+    """Return the paths that make undoing the history *entries* unsafe; empty when it is safe.
+
+    Undo writes back each change's earlier text, moves resources back and removes created
+    folders with their whole tree. That destroys nothing only while every file still holds
+    what the entries left there (between two entries too), every moved or created path is
+    still there, every moved-from path is free inside a folder that still exists, and every
+    created folder holds only what the entries put in it. A missing path would otherwise
+    fail the undo part way through.
+    """
+    expected: dict[str, str] = {}
+    created: dict[str, Any] = {}  # created folder -> the rope project that owns it
+    placed: set[str] = set()
+    vacated: set[str] = set()
+    unsafe: list[str] = []
+    for leaf in (leaf for entry in entries for leaf in _basic_changes(entry)):
+        path = _path_key(leaf.resource.real_path)
+        if isinstance(leaf, ChangeContents):
+            if path in expected and _universal_newlines(cast(str, leaf.old_contents)) != expected[path]:
+                unsafe.append(path)
+            expected[path] = _universal_newlines(leaf.new_contents)
+        elif isinstance(leaf, CreateResource):
+            vacated = {old for old in vacated if not _is_within(old, path)}
+            placed.add(path)
+            if leaf.resource.is_folder():
+                created[path] = leaf.resource.project
+            else:
+                expected[path] = ""
+        elif isinstance(leaf, MoveResource):
+            target = _path_key(leaf.new_resource.real_path)
+            vacated = {old for old in vacated if not _is_within(old, target)}
+            expected = {_relocated(key, path, target): text for key, text in expected.items()}
+            created = {_relocated(key, path, target): owner for key, owner in created.items()}
+            placed = {_relocated(key, path, target) for key in placed} | {target}
+            vacated = {_relocated(old, path, target) for old in vacated}
+            if path != target:  # equal keys are a case-only rename: nothing was vacated
+                vacated.add(path)
+        elif isinstance(leaf, RemoveResource):
+            expected = {key: text for key, text in expected.items() if not _is_within(key, path)}
+            created = {key: owner for key, owner in created.items() if not _is_within(key, path)}
+            placed = {key for key in placed if not _is_within(key, path)}
+
+    for path, text in expected.items():
+        file = Path(path)
+        if not file.is_file() or _decoded(file.read_bytes()) != text:
+            unsafe.append(path)
+    unsafe.extend(path for path in placed if not os.path.exists(path))
+    # Undoing a move needs its source free and that source's folder present: paths are
+    # tracked at their current place, so a folder that history moved is found there.
+    unsafe.extend(path for path in vacated if os.path.exists(path) or not os.path.isdir(os.path.dirname(path)))
+    for folder, project in created.items():
+        unsafe.extend(_unrecorded_entries(folder, project, created, placed))
+    return sorted(set(unsafe))
+
+
+def _unrecorded_entries(folder: str, project: Any, created: dict[str, Any], placed: set[str]) -> list[str]:
+    """Return what removing the created *folder* would delete that history did not put there.
+
+    Rope-ignored resources and ``__pycache__`` are expendable. A moved-in folder is moved
+    back whole before the removal, so it is not entered.
+    """
+    root = project.root.real_path
+    found: list[str] = []
+    for current, folders, files in os.walk(folder):
+        enter: list[str] = []
+        for name in folders + files:
+            child = os.path.join(current, name)
+            relative = os.path.relpath(child, root).replace("\\", "/")
+            is_folder = name in folders
+            resource = project.get_folder(relative) if is_folder else project.get_file(relative)
+            if name == "__pycache__" or project.is_ignored(resource):
+                continue
+            key = _path_key(child)
+            if is_folder and key in created:
+                enter.append(name)
+            elif key not in placed:
+                found.append(key)
+        folders[:] = enter
+    return found
+
+
+def _require_unchanged(entries: Sequence[Any], tool: str, remedy: str) -> None:
+    """Refuse *tool* before it writes anything when undoing *entries* would destroy later work."""
+    unsafe = _changed_since_recorded(entries)
+    if unsafe:
+        raise ToolInputError(
+            f"{tool}: changed outside the recorded refactorings: {', '.join(unsafe[:5])}"
+            f"{f' and {len(unsafe) - 5} more' if len(unsafe) > 5 else ''}; nothing was reverted. {remedy}"
+        )
 
 
 def _missing_operation_field(op_name: str, field: str, position: int) -> ToolInputError:
@@ -709,7 +817,10 @@ class RopeBackend:
         self._config = config
         self._project: Project | None = None
         self._autoimport: AutoImport | None = None
-        self._change_stack: Any | None = None
+        # Set while a change stack is open: the history length at begin_change_stack and
+        # the history limit to restore. Entries above the mark are the stack.
+        self._stack_mark: int | None = None
+        self._stack_history_limit = 0
         self._change_stack_originals: dict[str, bytes] = {}
         # A rope Project is not thread-safe: every operation on it, close included, runs
         # on this one thread in dispatch order (ADR 0016). Project, AutoImport and
@@ -875,18 +986,21 @@ class RopeBackend:
         """
         return _absolute_path(resource.real_path)
 
-    def _changes_to_edits(self, changes: ChangeSet) -> list[TextEdit]:
+    def _changes_to_edits(self, changes: ChangeSet, before: dict[str, str] | None = None) -> list[TextEdit]:
         """Convert rope content changes into full-file replacement text edits.
 
         Resource creations, moves and removals are reported by
-        ``_changes_to_file_operations`` instead.
+        ``_changes_to_file_operations`` instead. ``before`` gives each file's earlier
+        text for changes already on disk; without it the text is read from disk.
         """
         edits: list[TextEdit] = []
         for change in _basic_changes(changes):
             if not isinstance(change, ChangeContents):
                 continue
             absolute_file = self._workspace_path(change.resource)
-            old_content = Path(absolute_file).read_text(encoding="utf-8")
+            old_content = (
+                before[absolute_file] if before is not None else Path(absolute_file).read_text(encoding="utf-8")
+            )
             if change.new_contents == old_content:
                 # rope emits identity rewrites (e.g. ModuleToPackage) that change nothing.
                 continue
@@ -985,11 +1099,11 @@ class RopeBackend:
         file_operations = self._changes_to_file_operations(changes)
         files_affected = self._files_after(changes, edits)
         if apply:
-            if self._change_stack is not None:
+            if self._stack_mark is not None:
                 for edit in edits:
                     if edit.file_path not in self._change_stack_originals:
                         self._change_stack_originals[edit.file_path] = Path(edit.file_path).read_bytes()
-                self._change_stack.push(changes)
+                self._require_project().do(changes)
             elif file_operations:
                 # Text-edit writes cannot create, move or remove resources, so rope
                 # performs the whole set. ``ChangeSet.do`` undoes every change it
@@ -1839,14 +1953,20 @@ class RopeBackend:
 
         def _work() -> RefactorResult:
             history = self._require_project().history
-            available = len(history.undo_list)
+            available = len(history.undo_list) - (self._stack_mark or 0)
             if count > available:
                 # Checked before the loop so no partial undo happens; rope's own
                 # HistoryError would otherwise surface as a redacted backend failure.
+                if self._stack_mark is not None:
+                    raise ToolInputError(
+                        f"undo_refactoring: a change stack is active and holds {available} operation(s), "
+                        f"fewer than count={count}; commit or roll back the stack to undo earlier ones"
+                    )
                 raise ToolInputError(
                     f"undo_refactoring: nothing to undo for count={count}; "
                     f"the undo history holds {available} operation(s)"
                 )
+            _require_unchanged(history.undo_list[-count:], "undo_refactoring", "Restore those paths first.")
             for _ in range(count):
                 history.undo()
             return RefactorResult(
@@ -1896,75 +2016,100 @@ class RopeBackend:
 
     # ── Change Stack ──
 
+    def _hold_history(self) -> int:
+        """Stop rope trimming history (it keeps 32 entries) and return the limit to restore."""
+        prefs = self._require_project().prefs
+        limit = int(prefs.get("max_history_items"))
+        prefs.set("max_history_items", sys.maxsize)
+        return limit
+
+    def _rewind(self, mark: int) -> None:
+        """Undo and forget every history entry above *mark*."""
+        history = self._require_project().history
+        while len(history.undo_list) > mark:
+            history.undo(drop=True)
+
+    def _end_stack(self) -> None:
+        """Forget the open change stack and restore the history limit."""
+        self._require_project().prefs.set("max_history_items", self._stack_history_limit)
+        self._stack_mark = None
+        self._change_stack_originals = {}
+
     async def begin_change_stack(self) -> str:
         """Start a new atomic change stack for chaining refactorings."""
-        from rope.contrib.changestack import ChangeStack  # type: ignore[import-untyped]  # noqa: PLC0415
 
         def _work() -> str:
-            if self._change_stack is not None:
+            if self._stack_mark is not None:
                 raise ToolInputError(
                     "begin_change_stack: a change stack is already active; "
                     "call commit_change_stack or rollback_change_stack first"
                 )
-            self._change_stack = ChangeStack(self._require_project())
+            self._stack_mark = len(self._require_project().history.undo_list)
+            self._stack_history_limit = self._hold_history()
             self._change_stack_originals = {}
             return "Change stack started"
 
         return await self._dispatch(_work, "rope.begin_change_stack")
 
     async def commit_change_stack(self) -> RefactorResult:
-        """Collapse the current stack into one rope history entry and keep its edits."""
+        """Fold the stack's history entries into one and keep its edits. Writes no file."""
+
         def _work() -> RefactorResult:
-            stack = self._change_stack
-            if stack is None:
+            mark = self._stack_mark
+            if mark is None:
                 raise ToolInputError(
                     "commit_change_stack: no active change stack to commit; call begin_change_stack first"
                 )
-            originals = dict(self._change_stack_originals)
-            project = self._require_project()
-            merged = stack.merged()
-            try:
-                # ChangeStack.push applies every constituent change immediately.
-                # Restore the original tree, then apply the merged ChangeSet once
-                # so rope history contains one atomic command.
-                stack.pop_all()
-                edits = self._changes_to_edits(merged)
-                file_operations = self._changes_to_file_operations(merged)
-                files_affected = self._files_after(merged, edits)
-                project.do(merged)
-            except Exception:
-                for file_path, original in originals.items():
-                    write_bytes_atomic(file_path, original)
-                raise
-            finally:
-                self._change_stack = None
-                self._change_stack_originals = {}
-            return RefactorResult(
+            history = self._require_project().history
+            merged = ChangeSet("merged changes", timestamp=time.time())
+            before: dict[str, str] = {}
+            for leaf in (leaf for entry in history.undo_list[mark:] for leaf in _basic_changes(entry)):
+                merged.add_change(leaf)
+                if isinstance(leaf, ChangeContents):
+                    before.setdefault(self._workspace_path(leaf.resource), cast(str, leaf.old_contents))
+            edits = self._changes_to_edits(merged, before)
+            result = RefactorResult(
                 edits=edits,
-                files_affected=files_affected,
+                files_affected=self._files_after(merged, edits),
                 description="Change stack committed",
                 applied=True,
-                file_operations=file_operations,
+                file_operations=self._changes_to_file_operations(merged),
             )
+            history.undo_list[mark:] = [merged] if merged.changes else []
+            self._end_stack()
+            return result
 
         return await self._dispatch(_work, "rope.commit_change_stack")
 
     async def rollback_change_stack(self) -> str:
-        """Revert every change pushed since ``begin_change_stack``."""
+        """Revert every change recorded since ``begin_change_stack``."""
+
         def _work() -> str:
-            stack = self._change_stack
-            if stack is None:
+            mark = self._stack_mark
+            if mark is None:
                 raise ToolInputError(
                     "rollback_change_stack: no active change stack to roll back; call begin_change_stack first"
                 )
+            history = self._require_project().history
+            # A refusal leaves the stack open; commit_change_stack always remains possible.
+            _require_unchanged(
+                history.undo_list[mark:],
+                "rollback_change_stack",
+                "Restore those paths, or call commit_change_stack to keep the current files.",
+            )
             originals = dict(self._change_stack_originals)
             try:
-                stack.pop_all()
+                self._rewind(mark)
+                # rope normalizes mixed newlines: restore the original bytes, but only
+                # where the undone file differs from them in newlines alone.
                 for file_path, original in originals.items():
-                    write_bytes_atomic(file_path, original)
+                    file = Path(file_path)
+                    if file.is_file() and _decoded(file.read_bytes()) == _decoded(original):
+                        write_bytes_atomic(file_path, original)
+                # An undo made inside the stack would otherwise redo rolled-back work.
+                del history.redo_list[:]
             finally:
-                self._change_stack = None
-                self._change_stack_originals = {}
+                self._end_stack()
             return "Change stack rolled back"
 
         return await self._dispatch(_work, "rope.rollback_change_stack")
@@ -2098,12 +2243,11 @@ class RopeBackend:
         is NOT repeated here — by the time execution begins the step list is
         assumed well-formed. Each step previews against the running
         (partially-edited) source, is checked for overlap against character spans
-        already touched in this transaction, then pushed onto a rope
-        ``ChangeStack`` (which applies it to disk so the next step sees the
-        mutation).
+        already touched in this transaction, then applied through rope history so
+        the next step sees the mutation.
 
         On an *execution* failure — a step's refactoring raises mid-sequence, or
-        an overlap is detected — the whole stack is rolled back via ``pop_all()``
+        an overlap is detected — history is rewound to where the transaction began
         and a structured failure outcome is RETURNED (not raised), so the caller
         can report per-step status. Disk is left byte-identical to the
         pre-transaction state on abort.
@@ -2114,11 +2258,8 @@ class RopeBackend:
         of the aborting step, or ``None`` on success) and ``error`` (the failure
         cause string, or ``None`` on success).
         """
-        from rope.contrib.changestack import ChangeStack  # noqa: PLC0415
-
-        def _work() -> dict[str, Any]:
+        def _run(mark: int) -> dict[str, Any]:
             project = self._require_project()
-            stack = ChangeStack(project, "refactor_transaction")
             touched: dict[str, set[tuple[int, int]]] = {}
             step_meta: list[dict[str, Any]] = []
             for index, (tool, args) in enumerate(steps):
@@ -2136,11 +2277,11 @@ class RopeBackend:
                                 "aborting and rolling back."
                             )
 
-                    stack.push(changes)
+                    project.do(changes)
                 except Exception as exc:
                     # Execution failure: revert every change already pushed in
                     # this transaction and report which step aborted and why.
-                    stack.pop_all()
+                    self._rewind(mark)
                     cause: Exception = exc
                     if isinstance(exc, MismatchedTokenError):
                         cause = _non_nfkc_identifier_error(tool, project) or exc
@@ -2160,6 +2301,15 @@ class RopeBackend:
                     "edit_count": len([c for c in changes.changes if isinstance(c, ChangeContents)]),
                 })
             return {"committed": True, "step_meta": step_meta, "failed_index": None, "error": None}
+
+        def _work() -> dict[str, Any]:
+            project = self._require_project()
+            mark = len(project.history.undo_list)
+            limit = self._hold_history()
+            try:
+                return _run(mark)
+            finally:
+                project.prefs.set("max_history_items", limit)
 
         return await self._dispatch(_work, "rope.apply_transaction")
 
