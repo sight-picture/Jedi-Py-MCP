@@ -1,0 +1,1 @@
+- **Fixed:** Jedi operations run one at a time per process, so concurrent requests, including ones abandoned by timeout or cancellation, no longer run Jedi's process-wide state in parallel; the Jedi timeout now includes the time spent waiting for earlier calls.

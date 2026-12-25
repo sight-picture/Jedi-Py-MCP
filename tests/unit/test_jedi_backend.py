@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from collections.abc import Callable, Iterator
@@ -13,10 +14,12 @@ from typing import Any
 import jedi  # type: ignore[import-untyped]
 import pytest
 
+from python_refactor_mcp.backends import jedi_backend as jedi_backend_module
 from python_refactor_mcp.backends.jedi_backend import JediBackend
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import ConfigError
+from python_refactor_mcp.errors import ConfigError, JediError
 from python_refactor_mcp.util.shared import is_network_or_device_path
+from tests.helpers import Gate, make_config, start_before_timeout, until
 
 
 @pytest.fixture
@@ -216,3 +219,44 @@ async def test_list_environments_skips_network_or_device_values(ambient_setup: _
 
     assert ambient_setup.blocked_probes == []
     assert [environment.path for environment in environments] == ambient_setup.local_interpreters
+
+
+@pytest.mark.parametrize("how", ["running", "timeout", "cancel"])
+async def test_jedi_calls_run_one_at_a_time_across_workspaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Guards: Jedi state is process-wide, so no call starts until the running one returns."""
+    backends: list[tuple[JediBackend, str]] = []
+    for name in ("a", "b"):
+        root = tmp_path / name
+        root.mkdir()
+        module = root / "m.py"
+        module.write_text("x = 1\n", encoding="utf-8")
+        backend = JediBackend(make_config(root))
+        backend.initialize()
+        backends.append((backend, str(module)))
+    (first_backend, first_module), (second_backend, second_module) = backends
+    gate = Gate()
+    monkeypatch.setattr(jedi.Script, "get_names", gate)
+    try:
+        first_backend._timeout = 0.05 if how == "timeout" else 30.0
+        second_backend._timeout = 30.0
+        with monkeypatch.context() as patch:
+            if how == "timeout":
+                start_before_timeout(patch, jedi_backend_module._JEDI_EXECUTOR, gate.entered)
+            first = asyncio.ensure_future(first_backend.get_names(first_module))
+            await until(gate.entered.is_set)
+        if how == "cancel":
+            first.cancel()
+        if how != "running":
+            with pytest.raises(asyncio.CancelledError if how == "cancel" else JediError):
+                await first
+        second = asyncio.ensure_future(second_backend.get_names(second_module))
+
+        assert not await asyncio.to_thread(gate.entered_again.wait, 0.5)
+    finally:
+        gate.open.set()
+    assert await second == []
+    if how == "running":
+        assert await first == []
+    assert gate.events == ["enter1", "exit1", "enter2", "exit2"]
