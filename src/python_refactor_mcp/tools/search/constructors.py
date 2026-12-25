@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import (
     ConstructorSearchResult,
     ConstructorSite,
@@ -134,7 +135,7 @@ async def find_constructors(
                 class_char,
                 True,
             )
-        except Exception as exc:
+        except (BackendError, ToolInputError) as exc:
             scan_failures[f"references:{class_file}:{class_line}:{class_char}"] = ScanFailure(
                 file_path=str(class_file),
                 phase="references",

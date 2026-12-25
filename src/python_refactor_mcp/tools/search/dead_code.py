@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import (
     DeadCodeItem,
     Diagnostic,
@@ -171,7 +172,7 @@ async def dead_code_detection(
         if isinstance(ref_result, DeadCodeItem):
             key = (ref_result.file_path, ref_result.name, ref_result.range.start.line, ref_result.range.start.character)
             dead_items[key] = ref_result
-        elif isinstance(ref_result, BaseException):
+        elif isinstance(ref_result, (BackendError, ToolInputError)):
             scan_failures.append(
                 ScanFailure(
                     file_path=str(path.resolve()),
@@ -180,6 +181,8 @@ async def dead_code_detection(
                     subject=name,
                 )
             )
+        elif isinstance(ref_result, BaseException):
+            raise ref_result
 
     # Phase 3: Sort and paginate results.
     all_items = sorted(

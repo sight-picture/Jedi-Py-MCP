@@ -1,0 +1,1 @@
+- **Fixed:** Diagnostics batches and search, coverage-map and structural scans no longer record a programming error as a per-file or per-symbol failure inside a partial result; the call now fails. A Pyright transport that drops twice while open documents resync is reported as a backend error.

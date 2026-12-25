@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import DeadCodeItem, PaginatedDeadCode, Range, ScanFailure
 
 from ._helpers import (
@@ -132,7 +133,7 @@ async def unused_symbol_sweep(
         if isinstance(result, DeadCodeItem):
             key = (result.file_path, result.name, result.range.start.line, result.range.start.character)
             unused[key] = result
-        elif isinstance(result, BaseException):
+        elif isinstance(result, (BackendError, ToolInputError)):
             scan_failures.append(
                 ScanFailure(
                     file_path=str(path.resolve()),
@@ -141,6 +142,8 @@ async def unused_symbol_sweep(
                     subject=name,
                 )
             )
+        elif isinstance(result, BaseException):
+            raise result
 
     all_items = sorted(
         unused.values(),

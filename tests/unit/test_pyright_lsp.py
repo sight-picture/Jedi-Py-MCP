@@ -2119,11 +2119,52 @@ async def test_ensure_file_open_replaces_a_disconnected_transport(
     sample = _python_files(tmp_path, "a")[0]
 
     if replacement_disconnects:
-        with pytest.raises(PyrightError, match="Could not open file"):
+        with pytest.raises(PyrightError, match="disconnected while synchronizing"):
             await backend.ensure_file_open(str(sample))
     else:
         await backend.ensure_file_open(str(sample))
         assert replacement.opened_uris() == [path_to_uri(str(sample))]
+
+
+@pytest.mark.asyncio
+async def test_batch_resync_reports_a_twice_disconnected_transport_as_backend_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The batch resync never leaks a raw pipe error when the replacement transport drops too."""
+    sample, peer = _python_files(tmp_path, "a", "b")
+
+    class DropsChanges(_SessionClient):
+        async def send_notification(self, method: str, params: dict[str, JSONValue]) -> None:
+            if method == "textDocument/didChange":
+                raise BrokenPipeError("gone")
+            await super().send_notification(method, params)
+
+    class EditedAfterReopen(DropsChanges):
+        async def send_notification(self, method: str, params: dict[str, JSONValue]) -> None:
+            await super().send_notification(method, params)
+            if method == "textDocument/didOpen":
+                peer.write_text("VALUE = 'edited again'\n", encoding="utf-8")
+
+    backend = _restartable_harness(tmp_path, monkeypatch, DropsChanges(), EditedAfterReopen())
+    await backend.ensure_file_open(str(peer))
+    peer.write_text("VALUE = 'edited'\n", encoding="utf-8")
+
+    with pytest.raises(PyrightError, match="disconnected while synchronizing"):
+        await backend.get_diagnostics_many([str(sample)])
+
+
+@pytest.mark.asyncio
+async def test_batch_diagnostics_propagate_programming_errors(tmp_path: Path) -> None:
+    """A programming error in one pull is raised, not recorded as that file's failure."""
+
+    class Broken(FakeLSPClient):
+        async def send_request(self, method: str, params: dict[str, JSONValue]) -> JSONDict:
+            raise TypeError("bug")
+
+    backend, sample = _diagnostics_harness(tmp_path, Broken())
+
+    with pytest.raises(TypeError, match="bug"):
+        await backend.get_diagnostics_many([str(sample)])
 
 
 class ClosableClientHarness(PyrightClientHarness):
