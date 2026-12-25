@@ -200,15 +200,19 @@ async def structural_search(
         return_exceptions=True,
     )
     files_scanned = sum(1 for r in all_results if isinstance(r, list))
-    scan_failures = [
-        ScanFailure(
-            file_path=str(path.resolve()),
-            phase="read_or_parse",
-            error_type=type(result).__name__,
-        )
-        for path, result in zip(candidate_files, all_results, strict=True)
-        if isinstance(result, BaseException)
-    ]
+    scan_failures: list[ScanFailure] = []
+    for path, result in zip(candidate_files, all_results, strict=True):
+        # RecursionError: a parseable but very deep file raises it while being visited.
+        if isinstance(result, (OSError, UnicodeError, cst.ParserSyntaxError, RecursionError)):
+            scan_failures.append(
+                ScanFailure(
+                    file_path=str(path.resolve()),
+                    phase="read_or_parse",
+                    error_type=type(result).__name__,
+                )
+            )
+        elif isinstance(result, BaseException):
+            raise result
     flattened = [item for result in all_results if isinstance(result, list) for item in result]
     sorted_items = sorted(flattened, key=lambda item: (item.file_path, *range_sort_key(item.range)))
     return apply_limit_items(sorted_items, limit), files_scanned, [*enumeration_failures, *scan_failures]

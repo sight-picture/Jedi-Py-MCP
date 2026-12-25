@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, call, patch
 import pytest
 
 from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
-from python_refactor_mcp.errors import ToolInputError
+from python_refactor_mcp.errors import PyrightError, ToolInputError
 from python_refactor_mcp.models import Diagnostic, Location, Position, Range
 from python_refactor_mcp.tools import metrics
 from python_refactor_mcp.tools.metrics.security import security_scan
@@ -143,7 +143,7 @@ async def test_test_coverage_map_reports_reference_failure_without_false_uncover
     source.write_text("def public_api():\n    return 1\n", encoding="utf-8")
     pyright = AsyncMock()
     pyright.workspace_root = tmp_path
-    pyright.get_references.side_effect = RuntimeError("sensitive backend detail")
+    pyright.get_references.side_effect = PyrightError("sensitive backend detail")
 
     result = await get_test_coverage_map(pyright, file_path=str(source))
 
@@ -151,8 +151,21 @@ async def test_test_coverage_map_reports_reference_failure_without_false_uncover
     assert result.files_scanned == 1
     assert len(result.scan_failures) == 1
     assert result.scan_failures[0].phase == "references"
-    assert result.scan_failures[0].error_type == "RuntimeError"
+    assert result.scan_failures[0].error_type == "PyrightError"
     assert "sensitive" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_test_coverage_map_propagates_programming_errors(tmp_path: Path) -> None:
+    """A programming error in a reference lookup is raised, not recorded as a scan failure."""
+    source = tmp_path / "source.py"
+    source.write_text("def public_api():\n    return 1\n", encoding="utf-8")
+    pyright = AsyncMock()
+    pyright.workspace_root = tmp_path
+    pyright.get_references.side_effect = TypeError("bug")
+
+    with pytest.raises(TypeError, match="bug"):
+        await get_test_coverage_map(pyright, file_path=str(source))
 
 
 @pytest.mark.asyncio
@@ -202,7 +215,7 @@ async def test_unused_imports_report_per_file_diagnostic_failure_and_keep_other_
     fine.write_text("import sys\n", encoding="utf-8")
     pyright = AsyncMock()
     pyright.get_diagnostics_many.return_value = [
-        RuntimeError("backend unavailable"),
+        PyrightError("backend unavailable"),
         [
             Diagnostic(
                 file_path=str(fine.resolve()),
@@ -219,7 +232,7 @@ async def test_unused_imports_report_per_file_diagnostic_failure_and_keep_other_
     # "os" comes from the AST fallback of the file whose diagnostics failed; "sys" from Pyright.
     assert {item.name for item in result.items} == {"os", "sys"}
     assert [(f.file_path, f.phase, f.error_type) for f in result.scan_failures] == [
-        (str(failing.resolve()), "diagnostics", "RuntimeError")
+        (str(failing.resolve()), "diagnostics", "PyrightError")
     ]
 
 

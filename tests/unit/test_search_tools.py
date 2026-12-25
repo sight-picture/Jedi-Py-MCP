@@ -112,6 +112,50 @@ async def test_structural_search_reports_parse_failures(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_structural_search_records_a_too_deep_file_and_scans_the_rest(tmp_path: Path) -> None:
+    """A parseable file too deep to visit is that file's failure, not the whole search's."""
+    (tmp_path / "valid.py").write_text("print('ok')\n", encoding="utf-8")
+    deep = tmp_path / "deep.py"
+    deep.write_text("x = " + " + ".join(["1"] * 1000) + "\n", encoding="utf-8")
+
+    results, files_scanned, scan_failures = await search.structural_search(
+        _config(tmp_path), "m.Call(func=m.Name('print'))"
+    )
+
+    assert len(results) == 1
+    assert files_scanned == 1
+    assert [(f.file_path, f.error_type) for f in scan_failures] == [(str(deep.resolve()), "RecursionError")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "site", ["open", "constructors", "dead_code", "unused_symbol_sweep", "structural"]
+)
+async def test_search_scans_propagate_programming_errors(site: str, tmp_path: Path) -> None:
+    """A programming error inside a per-item step is raised, not recorded as a scan failure."""
+    source = tmp_path / "api.py"
+    source.write_text("class Widget:\n    pass\n", encoding="utf-8")
+    pyright = AsyncMock()
+    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_references.side_effect = TypeError("bug")
+    config = _config(tmp_path)
+
+    with pytest.raises(TypeError, match="bug"):
+        if site == "open":
+            pyright.ensure_file_open.side_effect = TypeError("bug")
+            await search.unused_symbol_sweep(pyright, config, str(source))
+        elif site == "constructors":
+            await search.find_constructors(pyright, config, "Widget", str(source))
+        elif site == "dead_code":
+            await search.dead_code_detection(pyright, config, str(source))
+        elif site == "unused_symbol_sweep":
+            await search.unused_symbol_sweep(pyright, config, str(source))
+        else:
+            with patch("libcst.parse_module", side_effect=TypeError("bug")):
+                await search.structural_search(config, "m.Assert()", str(source))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("pattern", "language", "parameter"),
     [
@@ -213,13 +257,13 @@ async def test_dead_code_detection_reports_diagnostic_failures(tmp_path: Path) -
     source = tmp_path / "sample.py"
     source.write_text("# no symbols\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning(RuntimeError("backend unavailable"))
+    pyright.get_diagnostics_many.side_effect = many_returning(PyrightError("backend unavailable"))
 
     result = await search.dead_code_detection(pyright, _config(tmp_path), str(source))
 
     assert len(result.scan_failures) == 1
     assert result.scan_failures[0].file_path == str(source.resolve())
-    assert result.scan_failures[0].error_type == "RuntimeError"
+    assert result.scan_failures[0].error_type == "PyrightError"
 
 
 @pytest.mark.asyncio
@@ -406,7 +450,7 @@ async def test_unused_symbol_sweep_reports_reference_failures(tmp_path: Path) ->
     source = tmp_path / "api.py"
     source.write_text("def public_name():\n    return 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_references.side_effect = RuntimeError("backend unavailable")
+    pyright.get_references.side_effect = PyrightError("backend unavailable")
 
     result = await search.unused_symbol_sweep(pyright, _config(tmp_path), str(source))
 

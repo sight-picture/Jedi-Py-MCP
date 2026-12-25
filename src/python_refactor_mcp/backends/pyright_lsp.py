@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import os
 from collections.abc import Awaitable, Callable, Sequence
@@ -11,7 +10,12 @@ from pathlib import Path
 from typing import cast
 
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import LspFeatureUnsupportedError, PyrightError, ToolInputError
+from python_refactor_mcp.errors import (
+    BackendError,
+    LspFeatureUnsupportedError,
+    PyrightError,
+    ToolInputError,
+)
 from python_refactor_mcp.models import (
     CallHierarchyItem,
     CompletionItem,
@@ -543,12 +547,7 @@ class PyrightLSPClient:
     async def ensure_file_open(self, file_path: str) -> None:
         """Open a document in the session, or re-synchronize it if it changed on disk."""
         absolute_path = normalize_path(file_path)
-        try:
-            await self._on_healthy_transport(
-                lambda transport: self._refresh_document(absolute_path, transport)
-            )
-        except (BrokenPipeError, ConnectionResetError) as exc:
-            raise PyrightError("Could not open file with Pyright.") from exc
+        await self._on_healthy_transport(lambda transport: self._refresh_document(absolute_path, transport))
 
     async def _refresh_document(self, absolute_path: str, transport: LSPClient, *, adopt: bool = True) -> None:
         """Synchronize current disk contents with Pyright before analysis.
@@ -660,18 +659,24 @@ class PyrightLSPClient:
         self._file_stamps[absolute_path] = stamp
 
     async def _on_healthy_transport(self, operation: Callable[[LSPClient], Awaitable[None]]) -> None:
-        """Run ``operation`` on the live transport, once more on a replacement after a crash."""
+        """Run ``operation`` on the live transport, once more on a replacement after a crash.
+
+        A replacement that disconnects too is a ``PyrightError``, never a raw pipe error.
+        """
         client = await self._ensure_healthy()
         try:
             await operation(client)
+            return
         except (BrokenPipeError, ConnectionResetError):
             replacement = await self._ensure_healthy(disconnected=client)
-            await operation(replacement)
         except PyrightError:
             if client is self._client and self.is_running:
                 raise
             replacement = await self._ensure_healthy()
+        try:
             await operation(replacement)
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise PyrightError("Pyright transport disconnected while synchronizing a document.") from exc
 
     async def notify_file_changed(self, file_path: str) -> None:
         """Synchronize an edited file and invalidate its previous diagnostics."""
@@ -685,7 +690,7 @@ class PyrightLSPClient:
 
         try:
             await self._on_healthy_transport(synchronize)
-        except (ToolInputError, BrokenPipeError, ConnectionResetError, TimeoutError) as exc:
+        except (ToolInputError, TimeoutError) as exc:
             raise PyrightError("Could not synchronize edited file with Pyright.") from exc
 
     # ── Diagnostics ───────────────────────────────────────────────────
@@ -708,8 +713,9 @@ class PyrightLSPClient:
     ) -> list[list[Diagnostic] | Exception]:
         """Return per-file diagnostics for a batch after ONE resync of the open documents.
 
-        A per-file failure is returned in that file's slot (``Exception`` only:
-        cancellation propagates). ``stop_on_error`` runs sequentially and ends the
+        A per-file failure is returned in that file's slot (``BackendError`` or
+        ``ToolInputError`` only: cancellation and programming errors propagate).
+        ``stop_on_error`` runs sequentially and ends the
         result at the first failure; it cannot be combined with ``concurrency > 1``.
         A failure of the shared resync itself (timeout, dead session) raises.
 
@@ -731,8 +737,7 @@ class PyrightLSPClient:
             )
         scanned: set[str] = set()
         for path in file_paths:
-            with contextlib.suppress(Exception):  # a bad path is reported by its own pull
-                scanned.add(normalize_path(path))
+            scanned.add(normalize_path(path))
         await self._claim_for_scan(scanned)
         try:
             return await self._pull_many(
@@ -833,7 +838,7 @@ class PyrightLSPClient:
         async def one(path: str) -> list[Diagnostic] | Exception:
             try:
                 return await self._pull_diagnostics(normalize_path(path), sync_peers=False, scan_owned=scan_owned)
-            except Exception as exc:
+            except (BackendError, ToolInputError) as exc:
                 return exc
 
         if concurrency == 1:
