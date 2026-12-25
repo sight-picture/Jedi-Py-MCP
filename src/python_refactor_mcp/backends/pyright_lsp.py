@@ -448,8 +448,14 @@ class PyrightLSPClient:
         checked before every candidate spawn and again once a candidate is initialized,
         and a close error is raised outside the per-candidate catch so it is never
         recorded as a failed attempt that lets the next candidate start.
+
+        Raises on a backend that already started, so the running transport is never
+        replaced without being stopped. A failed or cancelled start may be retried.
         """
         async with self._restart_lock:
+            self._require_open()
+            if self._startup_command is not None:
+                raise PyrightError("Pyright backend is already started.")
             startup_errors: list[str] = []
             for command in self._candidate_commands():
                 self._require_open()

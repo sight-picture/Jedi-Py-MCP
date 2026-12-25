@@ -1,0 +1,1 @@
+- **Fixed:** Starting an already started Pyright backend now raises `PyrightError` instead of replacing the running language server without stopping it.

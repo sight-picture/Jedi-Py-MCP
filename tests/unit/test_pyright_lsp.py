@@ -2416,6 +2416,23 @@ async def test_start_on_an_open_backend_still_starts_the_first_working_candidate
 
 
 @pytest.mark.asyncio
+async def test_start_twice_raises_and_keeps_the_running_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second ``start`` must not replace (and so orphan) the running transport."""
+    first, second = LifecycleLSPClient(), LifecycleLSPClient()
+    backend, spawned = _candidate_harness(tmp_path, monkeypatch, [first, second])
+    await backend.start()
+
+    with pytest.raises(PyrightError, match="already started"):
+        await backend.start()
+
+    assert spawned == [first]
+    assert first.alive is True
+    assert backend.is_running is True
+
+
+@pytest.mark.asyncio
 async def test_shutdown_during_the_first_candidates_start_stops_it_and_spawns_no_second(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
