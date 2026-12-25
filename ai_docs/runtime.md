@@ -52,6 +52,7 @@ Primary command interface: `justfile`. Run `just --list` for the full command su
 - Install from source: `python -m pip install .`
 - Install the locked development environment: `uv sync --locked --all-extras`
 - Install for development without uv: `python -m pip install -e ".[dev]"`
+- Git worktree: run `uv sync --locked --all-extras` inside it (own `.venv`, which `just` recipes use). pytest imports the tree under test even from another checkout's venv (`tests/conftest.py`). `-n` needs `pytest-xdist` (`dev` extra).
 - Install with build tooling: `python -m pip install -e ".[build]"`
 - Start the stdio server: `python -m python_refactor_mcp [workspace_root]`
 - Select the read-only analysis surface before startup: `$env:PYTHON_REFACTOR_MCP_TOOL_PROFILE = "analysis"` (PowerShell), then start normally.
