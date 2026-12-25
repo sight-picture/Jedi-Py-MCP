@@ -1,0 +1,1 @@
+- **Maintenance:** The Pyright `initialize` request no longer declares `textDocument.publishDiagnostics`; diagnostics are pulled and pushed notifications were already ignored.

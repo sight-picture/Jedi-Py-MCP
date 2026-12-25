@@ -1405,6 +1405,18 @@ async def test_start_and_restart_record_server_capabilities(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+async def test_initialize_does_not_declare_publish_diagnostics(tmp_path: Path) -> None:
+    """Diagnostics are pulled, so the handshake must not advertise support for pushed ones."""
+    backend, _ = _startable_harness(tmp_path, {"initialize": _initialize_reply({})})
+
+    await backend.start()
+
+    method, params = backend.fakes[-1].requests[0]
+    assert method == "initialize"
+    assert "publishDiagnostics" not in cast(Any, params)["capabilities"]["textDocument"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("provider_key", "method", "call"), _UNSUPPORTED_FEATURES)
 async def test_unadvertised_capability_raises_without_sending_request(
     tmp_path: Path,
@@ -2409,6 +2421,23 @@ async def test_start_on_an_open_backend_still_starts_the_first_working_candidate
     backend, spawned = _candidate_harness(tmp_path, monkeypatch, [first, second])
 
     await backend.start()
+
+    assert spawned == [first]
+    assert first.alive is True
+    assert backend.is_running is True
+
+
+@pytest.mark.asyncio
+async def test_start_twice_raises_and_keeps_the_running_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second ``start`` must not replace (and so orphan) the running transport."""
+    first, second = LifecycleLSPClient(), LifecycleLSPClient()
+    backend, spawned = _candidate_harness(tmp_path, monkeypatch, [first, second])
+    await backend.start()
+
+    with pytest.raises(PyrightError, match="already started"):
+        await backend.start()
 
     assert spawned == [first]
     assert first.alive is True
