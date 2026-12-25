@@ -566,6 +566,14 @@ class PyrightLSPClient:
             else:
                 self._file_stamps[absolute_path] = stamp
 
+    async def _prepare_document(
+        self, absolute_path: str, transport: LSPClient, *, sync_peers: bool, adopt: bool = True
+    ) -> None:
+        """Synchronize one requested document, after its open peers when ``sync_peers``."""
+        if sync_peers:
+            await self._sync_peer_documents(transport, skip=absolute_path)
+        await self._refresh_document(absolute_path, transport, adopt=adopt)
+
     def _require_current_session(self, transport: LSPClient) -> None:
         if transport is not self._client or self._session_invalid:
             raise PyrightError("Pyright session changed while preparing the document.")
@@ -858,9 +866,7 @@ class PyrightLSPClient:
         """Pull one file's diagnostics, optionally resynchronizing the other open documents first."""
 
         async def prepare(transport: LSPClient) -> None:
-            if sync_peers:
-                await self._sync_peer_documents(transport, skip=normalized)
-            await self._refresh_document(normalized, transport, adopt=not scan_owned)
+            await self._prepare_document(normalized, transport, sync_peers=sync_peers, adopt=not scan_owned)
 
         response = await self._request(
             "textDocument/diagnostic",
@@ -890,6 +896,7 @@ class PyrightLSPClient:
         params: dict[str, JSONValue],
         absolute_path: str,
         *,
+        sync_peers: bool,
         validate: Callable[[], None] | None = None,
     ) -> JSONDict:
         """Issue a file-bound LSP request with the document synchronized on the transport that sends it.
@@ -898,10 +905,16 @@ class PyrightLSPClient:
         replay on a replacement session (after a crash) reopens the document
         there first, and an edited file is re-synchronized before analysis.
         ``validate`` runs after synchronization, on the synchronized contents.
+
+        ``sync_peers`` is true for a semantic request, whose answer depends on the
+        other open documents: those are resynchronized first (one ``stat`` each
+        when unchanged, on every request, so a scan of S requests over N open
+        documents costs S x N). A request answered from the file's own syntax
+        passes false.
         """
 
         async def prepare(transport: LSPClient) -> None:
-            await self._refresh_document(absolute_path, transport)
+            await self._prepare_document(absolute_path, transport, sync_peers=sync_peers)
             if validate is not None:
                 validate()
 
@@ -943,6 +956,7 @@ class PyrightLSPClient:
             lsp_method,
             params,
             absolute_path,
+            sync_peers=True,
             validate=lambda: self._validate_position(absolute_path, line, char),
         )
 
@@ -1018,6 +1032,7 @@ class PyrightLSPClient:
                 "textDocument": {"uri": path_to_uri(absolute_path)},
             },
             absolute_path,
+            sync_peers=False,
         )
         if "error" in response:
             raise PyrightError(f"documentSymbol request failed: {response['error']}")
@@ -1221,6 +1236,7 @@ class PyrightLSPClient:
         response = await self._request(
             "workspace/symbol",
             {"query": query},
+            prepare=self._sync_peer_documents,
         )
         if "error" in response:
             raise PyrightError(f"workspace/symbol request failed: {response['error']}")
@@ -1298,7 +1314,12 @@ class PyrightLSPClient:
         return [call_hierarchy_item_to_model(item) for item in result if isinstance(item, dict)]
 
     async def get_incoming_calls(self, item: CallHierarchyItem) -> list[CallHierarchyItem]:
-        """Return incoming call hierarchy items."""
+        """Return incoming call hierarchy items.
+
+        The hierarchy follow-ups (this, outgoing calls, super/subtypes) do not
+        resynchronize: ``item`` carries positions in the documents as its
+        ``prepare`` request synchronized them.
+        """
         response = await self._request(
             "callHierarchy/incomingCalls",
             {"item": call_hierarchy_item_to_lsp(item)},
@@ -1414,6 +1435,7 @@ class PyrightLSPClient:
                 ],
             },
             absolute_path,
+            sync_peers=False,
         )
         if "error" in response:
             if is_unhandled_method_error(response):
@@ -1491,7 +1513,9 @@ class PyrightLSPClient:
             },
             "context": {"diagnostics": lsp_diagnostics},
         }
-        response = await self._document_request("textDocument/codeAction", request_params, absolute_path)
+        response = await self._document_request(
+            "textDocument/codeAction", request_params, absolute_path, sync_peers=True
+        )
         if "error" in response:
             raise PyrightError(f"codeAction request failed: {response['error']}")
 
@@ -1675,6 +1699,7 @@ class PyrightLSPClient:
                 },
             },
             absolute_path,
+            sync_peers=True,
         )
         if "error" in response:
             if is_unhandled_method_error(response):
@@ -1736,6 +1761,7 @@ class PyrightLSPClient:
                 "textDocument": {"uri": path_to_uri(absolute_path)},
             },
             absolute_path,
+            sync_peers=True,
         )
         if "error" in response:
             if is_unhandled_method_error(response):
@@ -1802,6 +1828,7 @@ class PyrightLSPClient:
                 "textDocument": {"uri": path_to_uri(absolute_path)},
             },
             absolute_path,
+            sync_peers=False,
         )
         if "error" in response:
             if is_unhandled_method_error(response):
