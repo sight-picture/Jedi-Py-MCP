@@ -9,6 +9,7 @@ from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import ToolInputError
 from python_refactor_mcp.models import DependencyGraph, ModuleDependency, ScanFailure
 from python_refactor_mcp.util.file_filter import python_files
+from python_refactor_mcp.util.scan import parse_python_file
 from python_refactor_mcp.util.shared import apply_limit
 
 
@@ -270,17 +271,10 @@ async def get_module_dependencies(
 
     for fp in sorted(paths):
         source = str(fp.resolve())
-        try:
-            content = fp.read_text(encoding="utf-8")
-            tree = ast.parse(content, filename=str(fp))
-        except (SyntaxError, OSError) as exc:
-            scan_failures.append(
-                ScanFailure(
-                    file_path=source,
-                    phase="read_or_parse",
-                    error_type=type(exc).__name__,
-                )
-            )
+        parsed, failure = parse_python_file(fp)
+        if parsed is None:
+            if failure is not None:
+                scan_failures.append(failure)
             continue
 
         files_scanned += 1
@@ -290,7 +284,7 @@ async def get_module_dependencies(
         module_parts = source_module_parts(fp, import_roots)
         package = source_package_parts(fp, module_parts) if module_parts is not None else None
 
-        for node, is_runtime_import in _collect_imports(tree):
+        for node, is_runtime_import in _collect_imports(parsed.tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     target = _resolve_module_to_file(alias.name, import_roots)

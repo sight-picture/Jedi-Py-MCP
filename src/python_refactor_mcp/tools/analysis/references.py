@@ -17,6 +17,7 @@ from python_refactor_mcp.tools.analysis._protocols import (
 from python_refactor_mcp.tools.analysis._protocols import (
     PyrightAnalysisBackend as _PyrightAnalysisBackend,
 )
+from python_refactor_mcp.util.def_headers import definition_name_position
 from python_refactor_mcp.util.shared import apply_limit
 from python_refactor_mcp.util.shared import location_key as _location_key
 
@@ -49,11 +50,7 @@ def _snap_to_symbol(file_path: str, line: int, character: int) -> tuple[int, int
         # docstrings, decorators, and the ``class``/``def`` keyword line).
         if not (node_start - 3 <= line <= node_start + 3):
             continue
-        name_line = node.lineno - 1
-        if 0 <= name_line < len(source_lines):
-            name_col = source_lines[name_line].find(node.name)
-            if name_col >= 0:
-                return name_line, name_col
+        return definition_name_position(source_lines, node) or (node_start, node.col_offset)
     return None
 
 

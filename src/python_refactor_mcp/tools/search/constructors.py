@@ -16,13 +16,13 @@ from python_refactor_mcp.models import (
     Range,
     ScanFailure,
 )
+from python_refactor_mcp.util.def_headers import definition_name_position
 from python_refactor_mcp.util.file_filter import python_files
 from python_refactor_mcp.util.scan import ParsedPythonFile, parse_python_file
 
 from ._helpers import (
     PyrightSearchBackend,
     apply_limit_items,
-    name_position,
     range_sort_key,
 )
 
@@ -68,10 +68,7 @@ def _class_definition_sites(
         for node in ast.walk(parsed.tree):
             if not isinstance(node, ast.ClassDef) or node.name != class_name:
                 continue
-            line_index = node.lineno - 1
-            if line_index < 0 or line_index >= len(lines):
-                continue
-            char_index = name_position(lines[line_index], node.col_offset, node.name)
+            line_index, char_index = definition_name_position(lines, node) or (node.lineno - 1, node.col_offset)
             matches.append((parsed.path, line_index, char_index))
     return matches
 

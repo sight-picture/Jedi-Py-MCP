@@ -148,7 +148,7 @@ def _read_and_parse(
     try:
         source = Path(file_path).read_text(encoding="utf-8")
         tree = ast.parse(source)
-    except (OSError, SyntaxError):
+    except (OSError, SyntaxError, UnicodeError):
         _LOGGER.debug("type_users: failed to read/parse %s", file_path, exc_info=True)
         cache[file_path] = None
         return None

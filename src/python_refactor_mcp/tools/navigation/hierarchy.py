@@ -16,6 +16,7 @@ from python_refactor_mcp.models import (
     TypeHierarchyItem,
     TypeHierarchyResult,
 )
+from python_refactor_mcp.util.def_headers import definition_name_position
 
 from ._protocols import PyrightNavigationBackend
 
@@ -91,15 +92,7 @@ def _resolve_class_position(
         elif abs((node.lineno - 1) - line) > 2:
             continue
 
-        name_line = node.lineno - 1
-        if name_line < 0 or name_line >= len(source_lines):
-            continue
-        line_text = source_lines[name_line]
-        # Find the column of the class name identifier on its definition line.
-        name_col = line_text.find(node.name, node.col_offset)
-        if name_col < 0:
-            name_col = node.col_offset
-        return (name_line, name_col)
+        return definition_name_position(source_lines, node) or (node.lineno - 1, node.col_offset)
 
     return None
 
@@ -158,14 +151,11 @@ async def call_hierarchy(
                         node_line = node.lineno - 1
                         decorator_lines = [d.lineno - 1 for d in node.decorator_list] if node.decorator_list else []
                         if line == node_line or line in decorator_lines:
-                            # Retry at the def keyword position (col_offset of the function name)
-                            retry_line = node.lineno - 1
-                            source_lines = source.splitlines()
-                            retry_col = node.col_offset
-                            if retry_line < len(source_lines):
-                                name_idx = source_lines[retry_line].find(node.name, node.col_offset)
-                                if name_idx >= 0:
-                                    retry_col = name_idx
+                            # Retry on the function name.
+                            retry_line, retry_col = definition_name_position(source.splitlines(), node) or (
+                                node_line,
+                                node.col_offset,
+                            )
                             new_roots = await pyright.prepare_call_hierarchy(file_path, retry_line, retry_col)
                             if new_roots:
                                 roots = new_roots
@@ -189,15 +179,14 @@ async def call_hierarchy(
                 if not (node_line <= line <= node_end):
                     continue
                 # Retry with the exact function name position.
-                source_lines = source.splitlines()
-                if node_line < len(source_lines):
-                    name_col = source_lines[node_line].find(node.name, node.col_offset)
-                    if name_col < 0:
-                        name_col = node.col_offset
-                    retry_roots = await pyright.prepare_call_hierarchy(file_path, node_line, name_col)
-                    if retry_roots and retry_roots[0].name:
-                        roots = retry_roots
-                        break
+                name_line, name_col = definition_name_position(source.splitlines(), node) or (
+                    node_line,
+                    node.col_offset,
+                )
+                retry_roots = await pyright.prepare_call_hierarchy(file_path, name_line, name_col)
+                if retry_roots and retry_roots[0].name:
+                    roots = retry_roots
+                    break
         except (OSError, SyntaxError):
             # AST retry is optional enrichment; retain the original backend roots.
             _LOGGER.debug("call-hierarchy symbol retry failed for %s", file_path, exc_info=True)

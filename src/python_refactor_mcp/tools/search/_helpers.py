@@ -20,6 +20,7 @@ from python_refactor_mcp.models import (
     ScanFailure,
     SymbolInfo,
 )
+from python_refactor_mcp.util.def_headers import definition_name_position
 from python_refactor_mcp.util.file_filter import is_test_file, python_files, resolve_test_filter_root, scan_path_kind
 
 DIAGNOSTIC_TAG_UNNECESSARY = 1
@@ -112,14 +113,6 @@ def apply_limit_items[T](items: list[T], limit: int | None) -> list[T]:
 
     limited, _ = apply_limit(items, limit)
     return limited
-
-
-def name_position(line_text: str, default_col: int, name: str) -> int:
-    """Find a symbol name offset in a source line with fallback to default."""
-    index = line_text.find(name, max(default_col, 0))
-    if index >= 0:
-        return index
-    return default_col
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,10 +258,7 @@ def scan_module_level_symbols(file_path: Path) -> ModuleSymbolScan:
 
     for node in module.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            line_index = node.lineno - 1
-            if not 0 <= line_index < len(lines):
-                continue
-            char_index = name_position(lines[line_index], node.col_offset, node.name)
+            line_index, char_index = definition_name_position(lines, node) or (node.lineno - 1, node.col_offset)
             kind = "class" if isinstance(node, ast.ClassDef) else "function"
             symbols.append(
                 ModuleLevelSymbol(

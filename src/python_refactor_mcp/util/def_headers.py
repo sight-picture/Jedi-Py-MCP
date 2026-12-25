@@ -1,19 +1,37 @@
-"""Locate ``def`` headers in source text so they can be edited without being re-emitted.
+"""Locate ``def`` and ``class`` headers in source text.
 
 rope rebuilds a header from a model that has no annotations, ``*``, ``/`` or
 type parameters. These helpers work on the source tokens instead: text is
-inserted into a header, or an original header is put back over rope's.
+inserted into a header, or an original header is put back over rope's. ``ast``
+does not record where a definition's name is, so that is found here too.
 """
 
 from __future__ import annotations
 
 import ast
 import io
+import re
 import tokenize
 from dataclasses import dataclass
 
 _BOM = "\ufeff"
+_DEFINITION_KEYWORD = re.compile(r"(?:async[\s\\]+)?(?:def|class)[\s\\]+")
 _SKIPPED = frozenset({tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT})
+
+
+def definition_name_position(
+    lines: list[str], node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+) -> tuple[int, int] | None:
+    """Return the 0-based line and column of the name *node* defines.
+
+    ``None`` means *lines* does not hold the keyword where *node* says it is.
+    """
+    header = "\n".join(lines[node.lineno - 1 : node.end_lineno])
+    keyword = _DEFINITION_KEYWORD.match(header, node.col_offset)
+    if keyword is None:
+        return None
+    before = header[: keyword.end()]
+    return node.lineno - 1 + before.count("\n"), keyword.end() - before.rfind("\n") - 1
 
 
 @dataclass(frozen=True)

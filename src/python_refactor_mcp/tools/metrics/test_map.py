@@ -8,6 +8,7 @@ from typing import Protocol
 
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Location, ScanFailure, TestCoverageEntry, TestCoverageMap
+from python_refactor_mcp.util.def_headers import definition_name_position
 from python_refactor_mcp.util.file_filter import is_test_file, resolve_test_filter_root
 from python_refactor_mcp.util.scan import parse_python_file
 
@@ -54,12 +55,10 @@ async def get_test_coverage_map(
                 continue
             name = node.name
             line = node.lineno - 1
-            col = source_lines[line].find(name) if 0 <= line < len(source_lines) else 0
-            if col < 0:
-                col = 0
+            name_line, column = definition_name_position(source_lines, node) or (line, node.col_offset)
 
             try:
-                refs = await pyright.get_references(str(parsed.path), line, max(col, 0), True)
+                refs = await pyright.get_references(str(parsed.path), name_line, column, True)
             except (BackendError, ToolInputError) as exc:
                 scan_failures.append(
                     ScanFailure(
