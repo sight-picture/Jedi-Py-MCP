@@ -129,3 +129,25 @@ Newly rejected with `ToolInputError`: every `change_signature` operation (and `a
 ### Migration
 
 Newly rejected with `ToolInputError`: non-NFKC `typed_dict_name`, return-dictionary keys and `split_module` symbols; use the NFKC spelling. Error class and code change for invalid names at these sites (`ToolInputError`, `[INVALID_INPUT]`, shared message naming the parameter) replaces `BackendError` and the tool-specific messages; clients matching those must match `INVALID_INPUT`. The rope diagnosis changes only the error of inputs that already failed (`ROPE_BACKEND` to `INVALID_INPUT`).
+
+## Addendum: introduce_parameter and inline_parameter keep headers (introduce-inline-parameter-signature-loss)
+
+### Context
+
+rope rebuilds a `def` header from a model with no annotations, `*`, `/` or type parameters. `introduce_parameter` and `inline_parameter` (also reachable through `inline_variable`, `inline_method` and `refactor_transaction` steps) dropped annotations, put the new parameter before `*args`, or wrote unparseable text. `introduce_parameter` also passed `name=default` to rope as the parameter name, so an explicit `default_value` was never valid.
+
+### Decision
+
+- `introduce_parameter` inserts `name=value` into the header text: last, but before `**kwargs`. Nothing else in the header changes. After `*args` or `*` the new parameter is keyword-only, so positional binding does not shift. rope's occurrence finder still chooses the body expressions; the replaced region starts after the header colon.
+- `parameter_name` must be an identifier and `default_value` a single expression (`ToolInputError`).
+- Inlining a parameter puts every original `def` header back over rope's. Call expressions inside a header are therefore not rewritten; the definition keeps its default, so behaviour is unchanged.
+- A position in one definition that rope resolves to a same-named other one is refused.
+- A result that does not compile is refused for `introduce_parameter` and every inline entry point.
+
+### Migration
+
+Newly rejected with `ToolInputError`: an invalid `parameter_name` or `default_value`; any introduce or inline whose result does not compile; inlining a parameter from a definition that rope confuses with a same-named one. `default_value` is now used as the default. Inline no longer rewrites definition headers.
+
+### Limits
+
+These tools now reach disk for targets that previously produced unparseable output, with rope's body analysis unchanged: it does not check that a replaced expression or the default means the same at definition time (for example a default that names a parameter raises `NameError` on import).
