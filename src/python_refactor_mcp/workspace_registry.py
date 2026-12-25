@@ -116,7 +116,12 @@ class WorkspaceBackends:
         self._initialized = True
 
     async def shutdown(self) -> None:
-        """Stop all backends, releasing subprocess and file handles."""
+        """Stop all backends, releasing subprocess and file handles.
+
+        A no-op until :meth:`initialize` has succeeded, so it must not race that call. The
+        registry cannot: it publishes an instance only after ``initialize`` returns, and a
+        failed or cancelled ``initialize`` releases what it started.
+        """
         if not self._initialized:
             return
         self._initialized = False
