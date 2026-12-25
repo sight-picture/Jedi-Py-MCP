@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, call, patch
 
@@ -125,6 +126,40 @@ async def test_structural_search_records_a_too_deep_file_and_scans_the_rest(tmp_
     assert len(results) == 1
     assert files_scanned == 1
     assert [(f.file_path, f.error_type) for f in scan_failures] == [(str(deep.resolve()), "RecursionError")]
+
+
+@pytest.mark.asyncio
+async def test_structural_search_bounds_scans_and_drops_queued_ones_when_cancelled(tmp_path: Path) -> None:
+    """At most eight files are scanned at once; cancelling the search starts no further scan."""
+    for index in range(20):
+        (tmp_path / f"module_{index}.py").write_text("x = 1\n", encoding="utf-8")
+    release = threading.Event()
+    counter_lock = threading.Lock()
+    started: list[str] = []
+    original = Path.read_text
+
+    def held_read(path: Path, *args: str, **kwargs: str) -> str:
+        with counter_lock:
+            started.append(path.name)
+        assert release.wait(30)
+        return original(path, *args, **kwargs)
+
+    with patch.object(Path, "read_text", held_read):
+        search_task = asyncio.create_task(search.structural_search(_config(tmp_path), "m.Assert()"))
+        for _ in range(100):
+            if len(started) >= 8:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
+        in_flight = len(started)
+        search_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await search_task
+        release.set()
+        await asyncio.sleep(0.2)
+
+    assert in_flight == 8
+    assert len(started) == 8
 
 
 @pytest.mark.asyncio

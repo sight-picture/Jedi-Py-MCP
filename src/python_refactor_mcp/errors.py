@@ -45,6 +45,18 @@ class AmbiguousWorkspaceError(ToolInputError):
     code: ClassVar[str] = "AMBIGUOUS_WORKSPACE"
 
 
+class SourceTooDeepError(ToolInputError):
+    """Raised when a source would crash, recurse out of or stall the LibCST parser.
+
+    Deliberately not a ``ParserSyntaxError``, so a handler for unparseable source
+    cannot swallow it.
+    """
+
+
+class ParseProbeError(BackendError):
+    """Raised when the parse helper fails for a reason that does not implicate the source."""
+
+
 class PyrightError(BackendError):
     """Raised when Pyright backend operations fail."""
 

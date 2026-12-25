@@ -19,6 +19,7 @@ from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
 from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Position, Range, RefactorResult, TextEdit
+from python_refactor_mcp.util import cst_parse
 from python_refactor_mcp.util.cst_apply import parse_module
 from python_refactor_mcp.util.diff import write_atomic_if_unchanged
 from python_refactor_mcp.util.shared import end_position_for_content
@@ -364,7 +365,7 @@ def _render_literal(original: cst.SimpleString, content: str) -> cst.SimpleStrin
     quote = quote_char * 3
     escaped = content.replace("\\", "\\\\").replace(quote, f"\\{quote}")
     try:
-        replacement = cst.parse_expression(f"{prefix}{quote}{escaped}{quote}")
+        replacement = cst_parse.parse_expression(f"{prefix}{quote}{escaped}{quote}", "The synchronized docstring")
     except cst.ParserSyntaxError as exc:
         raise BackendError("Cannot safely encode the synchronized docstring") from exc
     if not isinstance(replacement, cst.SimpleString) or replacement.evaluated_value != content:
