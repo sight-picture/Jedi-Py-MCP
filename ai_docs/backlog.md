@@ -75,6 +75,7 @@
 | `inline-default-breaks-call-sites` | Medium | — | **Keep inline_parameter call sites valid** — Inlined defaults are not imported and star calls are reordered. [type: bug] [source: remediate-20261225] | M | items/inline-default-breaks-call-sites.md |
 | `rope-git-commands-ignore-failures` | Medium | — | **Report failed git moves and deletes** — rope runs git mv and git rm and ignores the exit code. [type: bug] [source: remediate-20261225] | S | items/rope-git-commands-ignore-failures.md |
 | `tool-input-errors-hidden-non-converter` | Medium | — | **Show caller errors from other tools** — Caller refusals raised as backend errors lose their reason. [type: bug] [source: remediate-20261225] | M | items/tool-input-errors-hidden-non-converter.md |
+| `apply-edits-not-undoable` | Medium | — | **Make ordinary applies undoable** — undo_refactoring cannot undo an apply made outside a change stack. [type: bug] [source: remediate-20261225] | M | items/apply-edits-not-undoable.md |
 
 ## Low
 
@@ -119,6 +120,13 @@
 | `jedi-context-keyword-column` | Low | — | **Report the name column in get_context** — The AST fallback reports the def keyword column. [type: bug] [source: remediate-20261225] | S | items/jedi-context-keyword-column.md |
 | `splitlines-ast-line-mismatch` | Low | — | **Split lines the way ast counts them** — A form feed makes line indexes disagree with AST positions. [type: bug] [source: remediate-20261225] | M | items/splitlines-ast-line-mismatch.md |
 | `pyright-gate-scans-worktrees` | Low | — | **Keep worktrees out of the Pyright gate** — just ci in the primary checkout runs pyright for over ten minutes. [type: bug] [source: remediate-20261225] | S | items/pyright-gate-scans-worktrees.md |
+| `history-files-affected-empty` | Low | — | **Report affected files in history** — get_refactoring_history always returns an empty files list. [type: bug] [source: remediate-20261225] | S | items/history-files-affected-empty.md |
+| `history-operations-skip-pyright-notify` | Low | — | **Tell Pyright about history writes** — Commit, rollback, undo and redo do not notify Pyright. [type: bug] [source: remediate-20261225] | S | items/history-operations-skip-pyright-notify.md |
+| `rope-apply-flattens-mixed-newlines` | Low | — | **Keep mixed line endings on apply** — A rope apply rewrites a mixed-ending file with one ending. [type: bug] [source: remediate-20261225] | S | items/rope-apply-flattens-mixed-newlines.md |
+| `rope-skips-unlistable-folders` | Low | — | **Fail when rope cannot list a folder** — Rename and move skip an unlistable folder and report success. [type: bug] [source: remediate-20261225] | S | items/rope-skips-unlistable-folders.md |
+| `createstub-survives-cancellation` | Low | — | **Stop createstub when the call is cancelled** — The stub subprocess keeps running after cancellation. [type: bug] [source: remediate-20261225] | S | items/createstub-survives-cancellation.md |
+| `type-stub-publication-errors-untyped` | Low | — | **Type stub publication errors** — A full or denied stub root raises a raw OSError. [type: bug] [source: remediate-20261225] | S | items/type-stub-publication-errors-untyped.md |
+| `close-serialization-test-leaks-close` | Low | — | **Isolate the rope close serialization test** — A previous test late close() lands in its patch and fails it. [type: bug] [source: remediate-20261225] | S | items/close-serialization-test-leaks-close.md |
 
 ## Defer
 

@@ -12,4 +12,4 @@
 
 ## Evidence
 
-- Pre-existing · L0 · P2 · I5. Observed 2026-12-25: stopped after more than 10 minutes; the same gate in a detached worktree finished. Cause inferred: the exclude list replaces the default dot-folder exclude and pyright is passed ".".
+- Pre-existing · L0 · P2 · I5. Observed 2026-12-25: stopped after more than 10 minutes; the same gate in a detached worktree finished. Cause unknown. A first guess (the exclude list replaces the dot-folder default) is wrong: the worktree-tests planner found Pyright 1.1.414 still excludes dot folders. Reproduce and time it before changing config.
