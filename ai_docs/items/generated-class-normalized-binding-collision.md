@@ -1,6 +1,6 @@
 # generated-class-normalized-binding-collision — Detect generated class name collisions in Python's binding space
 
-**row:** `generated-class-normalized-binding-collision` · **pri:** `Medium` · **size:** `M` · **verified:** `c06a46386c9fef7f4ba2d3df586a6f7f8717e4de`
+**row:** `generated-class-normalized-binding-collision` · **pri:** `Medium` · **size:** `M`
 
 ## Anchors
 
