@@ -12,8 +12,9 @@ exception: :class:`~python_refactor_mcp.errors.ToolInputError` reports the calle
 own input, so it propagates unchanged.
 
 Executor: the caller chooses where the work runs. ``executor=None`` is the loop's
-default pool. A backend whose library is not thread-safe passes its own one-thread
-executor, so its calls run one at a time in dispatch order (ADR 0016).
+default pool. Work on a library that is not thread-safe passes a one-thread executor,
+so those calls run one at a time in dispatch order: one per rope backend (ADR 0016),
+one per process for Jedi (ADR 0018).
 
 Worker lease: a thread cannot be stopped, so a caller that is cancelled or times out
 leaves its worker running. While a :data:`worker_lease_scope` is set (the tool

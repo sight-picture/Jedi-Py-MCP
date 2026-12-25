@@ -12,11 +12,9 @@ import subprocess
 import sys
 import textwrap
 import threading
-import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,41 +26,9 @@ from python_refactor_mcp.errors import RopeError, ToolInputError
 from python_refactor_mcp.models import SignatureOperation, TextEdit
 from python_refactor_mcp.tools import refactoring
 from python_refactor_mcp.tools.refactoring import signature as signature_module
-from tests.helpers import make_config
+from tests.helpers import Gate, make_config, start_before_timeout, until
 
 _SOURCE = "X = 1\n\n\ndef f(a, b):\n    return b\n\n\nf(1, b=2)\n"
-
-
-class _Gate:
-    """Stands in for rope's ``find_errors`` and holds the first call until opened."""
-
-    def __init__(self) -> None:
-        self.open = threading.Event()
-        self.entered = threading.Event()
-        self.entered_again = threading.Event()
-        self.events: list[str] = []
-        self._calls = 0
-
-    def __call__(self, project: object, resource: object) -> list[object]:
-        _ = (project, resource)
-        self._calls += 1
-        number = self._calls
-        self.events.append(f"enter{number}")
-        if number == 1:
-            self.entered.set()
-            self.open.wait(10)
-        else:
-            self.entered_again.set()
-        self.events.append(f"exit{number}")
-        return []
-
-
-async def _until(predicate: Callable[[], bool]) -> None:
-    """Yield to the loop until *predicate* holds; a wall-clock guard turns a hang into a failure."""
-    deadline = time.monotonic() + 10
-    while not predicate():
-        assert time.monotonic() < deadline, "condition never held"
-        await asyncio.sleep(0.001)
 
 
 async def _submitted() -> None:
@@ -79,33 +45,15 @@ def _backend(tmp_path: Path) -> tuple[RopeBackend, str]:
     return backend, str(module)
 
 
-def _start_before_timeout(
-    monkeypatch: pytest.MonkeyPatch, backend: RopeBackend, entered: threading.Event
-) -> None:
-    """Hold dispatch until the worker is inside the call, so no timeout can expire while it is queued.
-
-    The caller's timeout starts only after ``submit`` returns. Undo ``monkeypatch`` after
-    the first dispatch.
-    """
-    submit = backend._executor.submit
-
-    def submit_and_wait(*args: Any) -> Any:
-        future = submit(*args)
-        assert entered.wait(10)
-        return future
-
-    monkeypatch.setattr(backend._executor, "submit", submit_and_wait)
-
-
 @pytest.fixture
-def gate(monkeypatch: pytest.MonkeyPatch) -> _Gate:
-    held = _Gate()
+def gate(monkeypatch: pytest.MonkeyPatch) -> Gate:
+    held = Gate()
     monkeypatch.setattr(rope_backend_module, "_rope_find_errors", held)
     return held
 
 
 @pytest.fixture
-def closes(monkeypatch: pytest.MonkeyPatch, gate: _Gate) -> list[tuple[str, ...]]:
+def closes(monkeypatch: pytest.MonkeyPatch, gate: Gate) -> list[tuple[str, ...]]:
     """Record, for each ``Project.close``, what the gated call had done by then."""
     seen: list[tuple[str, ...]] = []
     original = Project.close
@@ -120,16 +68,16 @@ def closes(monkeypatch: pytest.MonkeyPatch, gate: _Gate) -> list[tuple[str, ...]
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])
 async def test_next_call_waits_for_an_abandoned_worker(
-    tmp_path: Path, gate: _Gate, monkeypatch: pytest.MonkeyPatch, how: str
+    tmp_path: Path, gate: Gate, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     """Guards: a caller that left does not free the project for the next call."""
     backend, module = _backend(tmp_path)
     try:
         backend._timeout = 0.05 if how == "timeout" else 30.0
         with monkeypatch.context() as patch:
-            _start_before_timeout(patch, backend, gate.entered)
+            start_before_timeout(patch, backend._executor, gate.entered)
             first = asyncio.ensure_future(backend.find_errors(module))
-            await _until(gate.entered.is_set)
+            await until(gate.entered.is_set)
         if how == "cancel":
             first.cancel()
         with pytest.raises(asyncio.CancelledError if how == "cancel" else RopeError):
@@ -145,12 +93,12 @@ async def test_next_call_waits_for_an_abandoned_worker(
     backend.close()
 
 
-async def test_a_write_that_times_out_in_the_queue_is_never_applied(tmp_path: Path, gate: _Gate) -> None:
+async def test_a_write_that_times_out_in_the_queue_is_never_applied(tmp_path: Path, gate: Gate) -> None:
     """Guards: queue wait counts against the timeout, and an expired queued write is skipped."""
     backend, module = _backend(tmp_path)
     try:
         first = asyncio.ensure_future(backend.find_errors(module))
-        await _until(gate.entered.is_set)
+        await until(gate.entered.is_set)
         backend._timeout = 0.05
         with pytest.raises(RopeError, match="rope.rename failed"):
             await backend.rename(module, 0, 0, "Y", apply=True)
@@ -165,13 +113,13 @@ async def test_a_write_that_times_out_in_the_queue_is_never_applied(tmp_path: Pa
 
 
 async def test_close_waits_behind_the_running_call_and_refuses_the_rest(
-    tmp_path: Path, gate: _Gate, closes: list[tuple[str, ...]]
+    tmp_path: Path, gate: Gate, closes: list[tuple[str, ...]]
 ) -> None:
     """Guards: close never runs under a worker, returns at once, and is safe to repeat."""
     backend, module = _backend(tmp_path)
     try:
         running = asyncio.ensure_future(backend.find_errors(module))
-        await _until(gate.entered.is_set)
+        await until(gate.entered.is_set)
         queued = asyncio.ensure_future(backend.find_errors(module))
         await _submitted()
 
@@ -185,7 +133,7 @@ async def test_close_waits_behind_the_running_call_and_refuses_the_rest(
     assert await running == []
     with pytest.raises(RopeError, match="not initialized"):
         await queued
-    await _until(lambda: bool(closes))
+    await until(lambda: bool(closes))
 
     assert closes == [("enter1", "exit1")]
 
@@ -224,20 +172,20 @@ async def test_a_failing_close_is_logged(
     monkeypatch.setattr(Project, "close", broken)
     with caplog.at_level(logging.WARNING, logger=rope_backend_module.__name__):
         backend.close()
-        await _until(lambda: any("Rope close failed" in r.getMessage() for r in caplog.records))
+        await until(lambda: any("Rope close failed" in r.getMessage() for r in caplog.records))
 
     record = next(r for r in caplog.records if "Rope close failed" in r.getMessage())
     assert record.exc_info is not None and str(record.exc_info[1]) == "history locked"
 
 
-async def test_queued_commits_commit_the_stack_once(tmp_path: Path, gate: _Gate) -> None:
+async def test_queued_commits_commit_the_stack_once(tmp_path: Path, gate: Gate) -> None:
     """Guards: a queued stack operation reads the stack when it runs, not when it was requested."""
     backend, module = _backend(tmp_path)
     await backend.begin_change_stack()
     await backend.rename(module, 0, 0, "Y", apply=True)
     try:
         blocker = asyncio.ensure_future(backend.find_errors(module))
-        await _until(gate.entered.is_set)
+        await until(gate.entered.is_set)
         first = asyncio.ensure_future(backend.commit_change_stack())
         second = asyncio.ensure_future(backend.commit_change_stack())
         await _submitted()
@@ -253,7 +201,7 @@ async def test_queued_commits_commit_the_stack_once(tmp_path: Path, gate: _Gate)
 
 
 async def test_change_signature_preview_and_apply_are_one_operation(
-    tmp_path: Path, gate: _Gate, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, gate: Gate, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Guards: no other write lands between the signature preview and its full-file apply."""
     backend, module = _backend(tmp_path)
@@ -272,7 +220,7 @@ async def test_change_signature_preview_and_apply_are_one_operation(
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
     try:
         blocker = asyncio.ensure_future(backend.find_errors(module))
-        await _until(gate.entered.is_set)
+        await until(gate.entered.is_set)
         operations = [SignatureOperation(op="rename", index=1, new_name="z")]
         change = asyncio.ensure_future(
             refactoring.change_signature(pyright, backend, module, 3, 4, operations, apply=True)
@@ -308,11 +256,11 @@ async def test_signature_change_abandoned_while_planning_writes_nothing(
     try:
         backend._timeout = 0.05 if how == "timeout" else 30.0
         with monkeypatch.context() as patch:
-            _start_before_timeout(patch, backend, planning)
+            start_before_timeout(patch, backend._executor, planning)
             change = asyncio.ensure_future(
                 backend.change_signature(module, 3, 4, operations, apply=True, correct_edits=held)
             )
-            await _until(planning.is_set)
+            await until(planning.is_set)
         if how == "cancel":
             change.cancel()
         with pytest.raises(asyncio.CancelledError if how == "cancel" else RopeError):
@@ -335,7 +283,7 @@ def test_project_closes_after_the_worker_when_the_loop_and_process_exit(tmp_path
         from pathlib import Path
         from rope.base.project import Project
         from python_refactor_mcp.backends import rope_backend
-        from tests.helpers import make_config
+        from tests.helpers import Gate, make_config, start_before_timeout, until
 
         entered, gate = threading.Event(), threading.Event()
 

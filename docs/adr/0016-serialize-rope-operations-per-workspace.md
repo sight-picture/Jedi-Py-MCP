@@ -20,7 +20,7 @@ A rope `Project` is not thread-safe. Each rope call ran on the event loop's shar
 
 - A stuck rope operation makes later rope calls on that workspace time out until it returns. Other workspaces, Jedi and file work are unaffected.
 - `close()` of an idle backend completes shortly after it returns, not before.
-- Jedi operations are unchanged and still use the default pool.
+- Jedi operations run one at a time per process on a separate thread (ADR 0018).
 
 ## Rejected
 
