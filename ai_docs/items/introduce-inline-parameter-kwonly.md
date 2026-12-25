@@ -17,3 +17,7 @@
 ## Evidence
 
 - Found by the rope-signature-gaps cold review (PR #220); sibling of rope-signature-override-and-kwonly-gaps, which covers change_signature only. Re-derived on 56acf73: introduce_parameter on def g(a, *, b=1) still yields the unparseable 'def g(a, x=5=5, *):'; neither tool has a keyword-only guard.
+
+## Notes
+
+Parked 2026-12-25 after two amended plans each drew a new finding; re-plan from the row. Known: inline, inline_method and refactor_transaction also write unparseable code (kwonly, *args, async); inlining beside a duplicate def rewrites the other header; refusals must name the calling tool; strip a BOM before parsing instead of refusing BOM files (inline_parameter on a BOM file works when the def is not on line 1); breaking notes must list *args, async and same-name refusals.
