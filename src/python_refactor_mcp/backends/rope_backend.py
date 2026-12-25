@@ -9,6 +9,7 @@ import logging
 import os
 import tokenize
 import unicodedata
+import warnings
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from difflib import SequenceMatcher
@@ -16,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
+from rope.base import worder  # type: ignore[import-untyped]
 from rope.base.change import (  # type: ignore[import-untyped]
     ChangeContents,
     ChangeSet,
@@ -23,6 +25,7 @@ from rope.base.change import (  # type: ignore[import-untyped]
     MoveResource,
     RemoveResource,
 )
+from rope.base.codeanalyze import ChangeCollector  # type: ignore[import-untyped]
 from rope.base.exceptions import RefactoringError as RopeRefactoringError  # type: ignore[import-untyped]
 from rope.base.project import Project  # type: ignore[import-untyped]
 from rope.base.resources import File, Resource  # type: ignore[import-untyped]
@@ -48,9 +51,11 @@ from rope.refactor.introduce_parameter import IntroduceParameter  # type: ignore
 from rope.refactor.localtofield import LocalToField  # type: ignore[import-untyped]
 from rope.refactor.method_object import MethodObject  # type: ignore[import-untyped]
 from rope.refactor.move import create_move  # type: ignore[import-untyped]
+from rope.refactor.occurrences import create_finder  # type: ignore[import-untyped]
 from rope.refactor.patchedast import MismatchedTokenError  # type: ignore[import-untyped]
 from rope.refactor.rename import Rename  # type: ignore[import-untyped]
 from rope.refactor.restructure import Restructure  # type: ignore[import-untyped]
+from rope.refactor.sourceutils import get_body_region  # type: ignore[import-untyped]
 from rope.refactor.topackage import ModuleToPackage  # type: ignore[import-untyped]
 from rope.refactor.usefunction import UseFunction  # type: ignore[import-untyped]
 
@@ -66,6 +71,7 @@ from python_refactor_mcp.models import (
     SignatureOperation,
     TextEdit,
 )
+from python_refactor_mcp.util.def_headers import append_parameter, parameter_def_at, restore_headers
 from python_refactor_mcp.util.diff import (
     apply_text_edits,
     apply_text_edits_atomically,
@@ -227,7 +233,9 @@ def _build_operation_changers(operations: list[SignatureOperation]) -> list[list
     return built
 
 
-def _separator_parameters_error(function_ast: ast.FunctionDef) -> ToolInputError | None:
+def _separator_parameters_error(
+    function_ast: ast.FunctionDef | ast.AsyncFunctionDef, tool: str
+) -> ToolInputError | None:
     """Explain why rope cannot re-emit a header with keyword-only or positional-only parameters, or return ``None``.
 
     rope's ``DefinitionInfo`` has no representation for the ``*`` and ``/``
@@ -244,7 +252,7 @@ def _separator_parameters_error(function_ast: ast.FunctionDef) -> ToolInputError
     else:
         return None
     return ToolInputError(
-        f"change_signature does not support functions with {kind} parameters: rope cannot rewrite their "
+        f"{tool} does not support functions with {kind} parameters: rope cannot rewrite their "
         f"header (it has no representation for the `{separator}` separator) (parameter: line)"
     )
 
@@ -508,6 +516,107 @@ def _double_star_call_error(project: Project, names: set[str]) -> ToolInputError
         f"change_signature cannot rewrite call sites that pass **kwargs to the target ({_report_sites(sites)}); "
         "pass the arguments explicitly (parameter: line)"
     )
+
+
+def _require_compilable(source: str, tool: str) -> None:
+    """Refuse (``ToolInputError``) a refactored module that does not compile."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            # dont_inherit: this module's own ``from __future__`` flags must not leak in.
+            compile(source.removeprefix("\ufeff"), "<refactored>", "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            raise ToolInputError(
+                f"{tool} refused: the result does not compile ({exc.msg}, line {exc.lineno}) (parameter: line)"
+            ) from exc
+
+
+def _inline_target_error(
+    function_ast: ast.FunctionDef | ast.AsyncFunctionDef, tool: str
+) -> ToolInputError | None:
+    """Explain why rope cannot inline a parameter of *function_ast*, or return ``None``."""
+    if function_ast.args.vararg is not None:
+        return ToolInputError(
+            f"{tool} does not support functions with *args: rope cannot represent their signature "
+            "(parameter: line)"
+        )
+    return _separator_parameters_error(function_ast, tool)
+
+
+def _inline_changes(project: Project, resource: Resource, offset: int, tool: str) -> ChangeSet:
+    """Plan rope's inline at *offset* for *tool*; every inline entry point goes through here.
+
+    For a parameter, rope keeps it in the signature but rebuilds the header without
+    annotations or type parameters, so the original headers are put back, and
+    signatures rope cannot represent are refused. No result is returned unless it compiles.
+    """
+    source = cast(File, resource).read()
+    try:
+        refactoring: Any = create_inline(project, resource, offset)
+    except RopeRefactoringError as exc:
+        # rope does not resolve a keyword-only parameter at all.
+        declaring = parameter_def_at(source, offset)
+        if declaring is not None and (error := _inline_target_error(declaring, tool)) is not None:
+            raise error from exc
+        raise
+    is_parameter = refactoring.get_kind() == "parameter"
+    if is_parameter:
+        # The function rope rewrites; for a redefined name it can differ from the one declaring the parameter.
+        resolved = refactoring.signature.pyname.get_object().get_ast()
+        if (error := _inline_target_error(resolved, tool)) is not None:
+            raise error
+        declaring = parameter_def_at(source, offset)
+        if declaring is not None and declaring.lineno != resolved.lineno:
+            raise ToolInputError(
+                f"{tool} cannot tell apart definitions with the same name: the position is in the "
+                f"definition on line {declaring.lineno} but rope resolves the one on line "
+                f"{resolved.lineno} (parameter: line)"
+            )
+    changes: ChangeSet = refactoring.get_changes()
+    for change in _basic_changes(changes):
+        if isinstance(change, ChangeContents):
+            if is_parameter:
+                change.new_contents = restore_headers(change.resource.read(), change.new_contents)
+            _require_compilable(change.new_contents, tool)
+    return changes
+
+
+def _introduce_parameter_changes(
+    project: Project, resource: Resource, offset: int, name: str, default_value: str
+) -> ChangeSet:
+    """Plan adding parameter *name* to the function around *offset* without re-emitting its header.
+
+    The parameter is inserted into the header text and the body expressions rope finds
+    for the selection are replaced. An empty *default_value* uses the selected expression.
+    """
+    validate_identifier(name, "parameter_name")
+    refactoring = IntroduceParameter(project, resource, offset)
+    source = cast(File, resource).read()
+    value = default_value or worder.Worder(source).get_primary_at(offset)
+    try:
+        # The newline stops a trailing comment from swallowing the closing parenthesis.
+        call: Any = ast.parse(f"f({name}={value}\n)", mode="eval").body
+    except SyntaxError:
+        call = None
+    if not isinstance(call, ast.Call) or call.args or [keyword.arg for keyword in call.keywords] != [name]:
+        raise ToolInputError(f"'{value}' is not a single expression (parameter: default_value)")
+    function: Any = refactoring.pyfunction
+    at, inserted, colon = append_parameter(source, function.get_ast().lineno, f"{name}={value}")
+    collector = ChangeCollector(source)
+    collector.add_change(at, at, inserted)
+    body_start, body_end = get_body_region(function)
+    # On a one-liner rope starts the body after the first colon, which can be inside the header.
+    body_start = max(body_start, colon + 1)
+    finder = create_finder(project, refactoring.name, refactoring.pyname)
+    for occurrence in finder.find_occurrences(resource=resource):
+        start, end = occurrence.get_primary_range()
+        if body_start <= start < body_end:
+            collector.add_change(start, end, name)
+    changed = cast(str, collector.get_changed())
+    _require_compilable(changed, "introduce_parameter")
+    changes = ChangeSet(f"Introduce parameter <{name}>")
+    changes.add_change(ChangeContents(resource, changed))
+    return changes
 
 
 def _definition_module_change(changes: ChangeSet, resource: Resource) -> ChangeContents | None:
@@ -1220,7 +1329,7 @@ class RopeBackend:
             project.validate(project.root)
             resource = self._resource_for_path(file_path)
             offset = self._position_to_offset(file_path, line, character)
-            changes = create_inline(project, resource, offset).get_changes()
+            changes = _inline_changes(project, resource, offset, "inline_variable")
             return self._build_result(changes, "Inlined symbol", apply)
 
         return await self._dispatch(_work, "rope.inline")
@@ -1266,10 +1375,9 @@ class RopeBackend:
             project.validate(project.root)
             resource = self._resource_for_path(file_path)
             offset = self._position_to_offset(file_path, line, character)
-            parameter_spec = parameter_name.strip()
-            if default_value.strip():
-                parameter_spec = f"{parameter_spec}={default_value.strip()}"
-            changes = IntroduceParameter(project, resource, offset).get_changes(parameter_spec)
+            changes = _introduce_parameter_changes(
+                project, resource, offset, parameter_name.strip(), default_value.strip()
+            )
             return self._build_result(
                 changes,
                 f"Introduced parameter '{parameter_name}'",
@@ -1363,7 +1471,7 @@ class RopeBackend:
                     "their header (it emits an unparseable `*args=<default>` and shifts the "
                     "defaults before it) (parameter: line)"
                 )
-            if (separator_error := _separator_parameters_error(pyfunction.get_ast())) is not None:
+            if (separator_error := _separator_parameters_error(pyfunction.get_ast(), "change_signature")) is not None:
                 raise separator_error
             renames = _simulate_signature_operations(
                 DefinitionInfo.read(pyfunction), pyfunction.get_ast(), operations, changers_by_operation,
@@ -1521,7 +1629,7 @@ class RopeBackend:
             project.validate(project.root)
             resource = self._resource_for_path(file_path)
             offset = self._position_to_offset(file_path, line, character)
-            changes = create_inline(project, resource, offset).get_changes()
+            changes = _inline_changes(project, resource, offset, "inline_method")
             return self._build_result(changes, "Inlined method", apply)
 
         return await self._dispatch(_work, "rope.inline_method")
@@ -1540,7 +1648,7 @@ class RopeBackend:
             project.validate(project.root)
             resource = self._resource_for_path(file_path)
             offset = self._position_to_offset(file_path, line, character)
-            changes = create_inline(project, resource, offset).get_changes()
+            changes = _inline_changes(project, resource, offset, "inline_parameter")
             return self._build_result(changes, "Inlined parameter", apply)
 
         return await self._dispatch(_work, "rope.inline_parameter")
@@ -1925,7 +2033,7 @@ class RopeBackend:
             return extractor.get_changes(str(args["variable_name"]))
         if tool in ("inline_variable", "inline_method"):
             offset = self._position_to_offset(file_path, int(args["line"]), int(args["character"]))
-            return create_inline(project, resource, offset).get_changes()
+            return _inline_changes(project, resource, offset, "refactor_transaction")
 
         raise RopeError(
             f"transaction tool '{tool}' is not supported. Supported tools: {', '.join(TRANSACTION_TOOLS)}"

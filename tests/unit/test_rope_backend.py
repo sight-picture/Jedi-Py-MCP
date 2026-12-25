@@ -1910,3 +1910,192 @@ async def test_change_signature_still_rewrites_a_target_when_another_function_ha
 
     assert "def f(a):" in result.edits[0].new_text
     assert "def g(a, /, *, k):" in result.edits[0].new_text
+
+
+async def _run_at(
+    tmp_path: Path, source: str, needle: str, delta: int, tool: str, *arguments: str
+) -> str:
+    """Write *source*, run *tool* at ``needle + delta`` with ``apply=True`` and return the file."""
+    module = tmp_path / "m.py"
+    module.write_bytes(source.encode("utf-8"))
+    backend = RopeBackend(_config(tmp_path))
+    backend.initialize()
+    offset = source.index(needle) + delta
+    line = source.count("\n", 0, offset)
+    character = offset - (source.rfind("\n", 0, offset) + 1)
+    await getattr(backend, tool)(str(module), line, character, *arguments, apply=True)
+    return module.read_bytes().decode("utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before", "after", "default"),
+    [
+        pytest.param("def f(a: int = 2) -> int:", "def f(a: int = 2, p=K) -> int:", "", id="annotated"),
+        pytest.param("def f(a, *, b=1):", "def f(a, *, b=1, p=K):", "", id="keyword-only"),
+        pytest.param("def f(a, *args):", "def f(a, *args, p=K):", "", id="varargs"),
+        pytest.param("def f(a, /):", "def f(a, /, p=K):", "", id="positional-only"),
+        pytest.param("def f(a, **kw: int):", "def f(a, p=K, **kw: int):", "", id="annotated-kwargs"),
+        pytest.param("def f(**kw):", "def f(p=K, **kw):", "", id="only-kwargs"),
+        pytest.param("def f():", "def f(p=K):", "", id="no-parameters"),
+        pytest.param("def f(\n    a,  # c)\n):", "def f(\n    a, p=K  # c)\n):", "", id="comment-and-comma"),
+        pytest.param("def f(a=2**3):", "def f(a=2**3, p=K):", "", id="power-in-default"),
+        pytest.param(
+            "def f(a=lambda x, **k: 1):", "def f(a=lambda x, **k: 1, p=K):", "", id="kwargs-in-lambda-default"
+        ),
+        pytest.param("def f[T, **P](a: T):", "def f[T, **P](a: T, p=K):", "", id="param-spec"),
+        pytest.param("def f[T=int, **P=[int]](a: T):", "def f[T=int, **P=[int]](a: T, p=K):", "", id="param-default"),
+        pytest.param("def f(a):", "def f(a, p=7):", "7", id="explicit-default"),
+    ],
+)
+async def test_introduce_parameter_keeps_the_header(tmp_path: Path, before: str, after: str, default: str) -> None:
+    """The new parameter is inserted into the header; nothing else in the header changes."""
+    source = f"K = 1\n{before}\n    return K\n"
+
+    written = await _run_at(tmp_path, source, "return K", 7, "introduce_parameter", "p", default)
+
+    assert written == f"K = 1\n{after}\n    return p\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "needle", "delta", "expected"),
+    [
+        pytest.param("def f(a): return {K: 1}\n", "{K", 1, "def f(a, p=K): return {p: 1}\n", id="dict-body"),
+        pytest.param(
+            "def f(a: K = K): return K\n", "return K", 7, "def f(a: K = K, p=K): return p\n", id="annotated"
+        ),
+    ],
+)
+async def test_introduce_parameter_keeps_a_one_line_header(
+    tmp_path: Path, source: str, needle: str, delta: int, expected: str
+) -> None:
+    """A colon inside the header or body of a one-liner does not move the header/body boundary."""
+    written = await _run_at(tmp_path, f"K = 1\n{source}", needle, delta, "introduce_parameter", "p", "")
+
+    assert written == f"K = 1\n{expected}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "name", "default", "message"),
+    [
+        pytest.param("", "p", "1, q", "default_value", id="default-is-two-arguments"),
+        pytest.param("", "p", "1)#", "default_value", id="default-closes-the-header"),
+        pytest.param("", "c=0", "", "parameter_name", id="name-carries-a-default"),
+        pytest.param("    global K\n", "K", "", "introduce_parameter.*does not compile", id="global-collision"),
+    ],
+)
+async def test_introduce_parameter_refuses_output_that_cannot_compile(
+    tmp_path: Path, body: str, name: str, default: str, message: str
+) -> None:
+    """A bad name or default, or a result that does not compile, is refused before anything is written."""
+    source = f"K = 1\ndef f(a):\n{body}    return K\n"
+
+    with pytest.raises(ToolInputError, match=message):
+        await _run_at(tmp_path, source, "return K", 7, "introduce_parameter", name, default)
+
+    _assert_untouched(tmp_path, {"m.py": source})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "source", "needle", "expected"),
+    [
+        pytest.param(
+            "inline_parameter",
+            "def f(a: int, b: int = 2) -> int:\n    return b\nf(1)\n",
+            "b: int",
+            "def f(a: int, b: int = 2) -> int:\n    return b\nf(1, 2)\n",
+            id="annotated",
+        ),
+        pytest.param(
+            "inline",
+            "def f(a: int, b: int = 2, **kw: str):\n    return b\nf(1)\n",
+            "b: int",
+            "def f(a: int, b: int = 2, **kw: str):\n    return b\nf(1, 2)\n",
+            id="annotated-through-inline-variable",
+        ),
+        pytest.param(
+            "inline_parameter",
+            "def f[T](a: T, b=2):\n    return b\nf(1)\n",
+            "b=2",
+            "def f[T](a: T, b=2):\n    return b\nf(1, 2)\n",
+            id="generic",
+        ),
+        pytest.param(
+            "inline_parameter",
+            "\ufeffdef f(a, b=2):\n    return b\nf(1)\n",
+            "b=2",
+            "\ufeffdef f(a, b=2):\n    return b\nf(1, 2)\n",
+            id="bom",
+        ),
+        pytest.param(
+            "inline_parameter",
+            "def f(a, b: dict = {'k': 1}) -> None: return {a: b}\nf(1)\n",
+            "b:",
+            "def f(a, b: dict = {'k': 1}) -> None: return {a: b}\nf(1, {'k': 1})\n",
+            id="one-line",
+        ),
+    ],
+)
+async def test_inline_parameter_keeps_the_header(
+    tmp_path: Path, tool: str, source: str, needle: str, expected: str
+) -> None:
+    """Call sites receive the default; the definition header keeps its annotations and type parameters."""
+    assert await _run_at(tmp_path, source, needle, 0, tool) == expected
+
+
+_TWO_DEFS = "def f(a, b=2):\n    return b\ndef f(a, b=3):\n    return b\nf(1)\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "needle", "delta", "message"),
+    [
+        pytest.param("def f(a, b=2, *r):\n    return b\nf(1)\n", "b=2", 0, r"\*args", id="varargs"),
+        pytest.param("def f(a, *, b=2):\n    return b\nf(1)\n", "b=2", 0, "keyword-only", id="keyword-only-target"),
+        pytest.param(
+            "def f(a, b=2, *, c=3):\n    return b\nf(1)\n", "b=2", 0, "keyword-only", id="keyword-only-neighbour"
+        ),
+        pytest.param("def f(a, /, b=2):\n    return b\nf(1)\n", "b=2", 0, "positional-only", id="positional-only"),
+        pytest.param(_TWO_DEFS, "b=2", 0, "same name", id="duplicate-def-cursor-in-header"),
+        pytest.param(_TWO_DEFS, "return b", 7, "same name", id="duplicate-def-cursor-in-body"),
+    ],
+)
+async def test_inline_parameter_refuses_signatures_it_cannot_keep(
+    tmp_path: Path, source: str, needle: str, delta: int, message: str
+) -> None:
+    """A target rope cannot represent, or resolves to another definition, is refused and names the tool."""
+    with pytest.raises(ToolInputError, match=f"inline_parameter.*{message}"):
+        await _run_at(tmp_path, source, needle, delta, "inline_parameter")
+
+    _assert_untouched(tmp_path, {"m.py": source})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "\ufeff\n"], ids=["plain", "bom"])
+async def test_inline_method_refuses_a_result_that_does_not_compile(tmp_path: Path, prefix: str) -> None:
+    """Inlining an awaiting body at module level is refused, with or without a byte-order mark."""
+    source = f"{prefix}async def f(a):\n    await a\n    return 1\nx = f(1)\n"
+
+    with pytest.raises(ToolInputError, match="inline_method.*does not compile"):
+        await _run_at(tmp_path, source, "f(a", 0, "inline_method")
+
+    assert (tmp_path / "m.py").read_bytes() == source.encode("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_transaction_inline_step_refuses_and_names_the_transaction(tmp_path: Path) -> None:
+    """A transaction step reaching a refused signature aborts and leaves the file as it was."""
+    source = "def f(a, b=2, *, c=3):\n    return b\nf(1)\n"
+    (tmp_path / "m.py").write_text(source, encoding="utf-8")
+    backend = RopeBackend(_config(tmp_path))
+    backend.initialize()
+    step = {"file_path": str(tmp_path / "m.py"), "line": 0, "character": 9}
+
+    result = await backend.apply_transaction([("inline_method", step)])
+
+    assert result["committed"] is False
+    assert re.search("refactor_transaction.*keyword-only", result["error"])
+    _assert_untouched(tmp_path, {"m.py": source})
