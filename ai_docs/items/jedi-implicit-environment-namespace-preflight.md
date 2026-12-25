@@ -1,6 +1,6 @@
 # jedi-implicit-environment-namespace-preflight — Apply local path policy during implicit Jedi environment discovery
 
-**row:** `jedi-implicit-environment-namespace-preflight` · **pri:** `Medium` · **size:** `S` · **verified:** `a1e4643635e4acb1173d4e8065b2a28df21a58f7` · **deps:** `python-detect-venvpath-unc`
+**row:** `jedi-implicit-environment-namespace-preflight` · **pri:** `Medium` · **size:** `S` · **verified:** `a1e4643635e4acb1173d4e8065b2a28df21a58f7`
 
 ## Anchors
 
