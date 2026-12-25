@@ -47,10 +47,20 @@ async def _run_to_completion(coro: Coroutine[Any, Any, None]) -> None:
 
 
 async def _shutdown_all(backends_list: list[WorkspaceBackends]) -> None:
-    """Shut every backend in *backends_list* down, one after another."""
+    """Shut every backend in *backends_list* down concurrently.
+
+    A backend whose shutdown raises does not skip the others: the first failure is raised
+    once all have finished, further ones are logged. ``KeyboardInterrupt`` and
+    ``SystemExit`` are not isolated: they escape ``gather`` at once.
+    """
     for backends in backends_list:
         _LOGGER.info("Shutting down workspace: %s", backends.config.workspace_root)
-        await backends.shutdown()
+    results = await asyncio.gather(*(backends.shutdown() for backends in backends_list), return_exceptions=True)
+    failures = [result for result in results if isinstance(result, BaseException)]
+    for failure in failures[1:]:
+        _LOGGER.warning("Workspace shutdown also failed", exc_info=failure)
+    if failures:
+        raise failures[0]
 
 
 @dataclass(eq=False)
@@ -412,9 +422,11 @@ class WorkspaceRegistry:
 
     async def _stop_everything(self, backends_list: list[WorkspaceBackends]) -> None:
         """Shut *backends_list* down, then wait for every deferred shutdown already running."""
-        await _shutdown_all(backends_list)
-        while self._retiring:
-            await asyncio.gather(*self._retiring, return_exceptions=True)
+        try:
+            await _shutdown_all(backends_list)
+        finally:
+            while self._retiring:
+                await asyncio.gather(*self._retiring, return_exceptions=True)
 
     async def shutdown_all(self) -> None:
         """Shut down all workspace backends, leased ones included. Called during server teardown.
