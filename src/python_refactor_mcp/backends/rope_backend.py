@@ -469,9 +469,8 @@ def _non_nfkc_identifier_error(project: Project) -> ToolInputError | None:
     if not sites:
         return None
     return ToolInputError(
-        f"change_signature cannot rewrite a workspace that has non-NFKC identifiers ({_report_sites(sites)}): "
-        "rope cannot match them against the source; use the NFKC spelling "
-        "(unicodedata.normalize(\"NFKC\", name)) (parameter: line)"
+        f"change_signature: rope cannot match non-NFKC identifiers in a module it parses ({_report_sites(sites)}); "
+        "use the NFKC spelling (unicodedata.normalize(\"NFKC\", name))"
     )
 
 

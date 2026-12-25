@@ -397,10 +397,13 @@ async def test_change_signature_refuses_non_nfkc_identifiers(
     tmp_path: Path, files: dict[str, str], site: str
 ) -> None:
     """rope's patched AST cannot match a non-NFKC identifier against its source token."""
-    with pytest.raises(ToolInputError, match=r"NFKC.*\(parameter: line\)$") as exc_info:
+    with pytest.raises(ToolInputError, match="non-NFKC identifiers in a module it parses") as exc_info:
         await _change_signature_in(tmp_path, files, _REMOVE_B)
 
-    assert site in str(exc_info.value)
+    message = str(exc_info.value)
+    assert site in message
+    assert 'unicodedata.normalize("NFKC"' in message
+    assert "(parameter:" not in message  # the cause is a workspace file, not an argument
     _assert_untouched(tmp_path, files)
 
 
