@@ -1363,7 +1363,7 @@ async def dead_code_detection(
     offset: Offset = 0,
     limit: Limit = DEFAULT_DEAD_CODE_LIMIT,
 ) -> PaginatedDeadCode:
-    """Find unreferenced functions, classes, and variables that may be dead code. Combines Pyright diagnostics (unused/not-accessed) with reference counting for module-level symbols. Set exclude_test_files=True to skip test files. Supports pagination via offset/limit; limit defaults to 200 (pass null for all) — check truncated and total_count. Returns confidence scores (high/medium/low). Related: get_diagnostics, find_references."""
+    """Find unreferenced functions, classes, and variables that may be dead code. Combines Pyright diagnostics (unused/not-accessed) with reference counting for module-level symbols; of Pyright's unused hints, only unused function-local variables are reported. Set exclude_test_files=True to skip test files. Supports pagination via offset/limit; limit defaults to 200 (pass null for all) — check truncated and total_count. Returns confidence scores (high/medium/low). Related: get_diagnostics, find_references."""
     app = get_current_backends()
     result = await search.dead_code_detection(
         app.pyright,

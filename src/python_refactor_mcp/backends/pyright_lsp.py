@@ -72,6 +72,11 @@ def _sorted_diagnostics(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
     )
 
 
+def _without_hints(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
+    """Drop Hint diagnostics: advisory markers that only dead-code detection reads."""
+    return [item for item in diagnostics if item.severity != "hint"]
+
+
 def stamp_of(absolute_path: str) -> tuple[int, int]:
     """Return the change stamp ``(mtime_ns, size)`` of a file; raises ``OSError`` when it is gone."""
     stat = os.stat(absolute_path)
@@ -336,7 +341,8 @@ class PyrightLSPClient:
         """Create a fresh LSP transport client.
 
         Diagnostics are pulled with ``textDocument/diagnostic``; the server's
-        ``publishDiagnostics`` pushes are ignored.
+        ``publishDiagnostics`` pushes are ignored. The ``publishDiagnostics``
+        capability is still declared, because Pyright gates its unused-code hints on it.
         """
         return LSPClient()
 
@@ -392,6 +398,8 @@ class PyrightLSPClient:
             "rootUri": root_uri,
             "capabilities": {
                 "textDocument": {
+                    # Tag 1 (Unnecessary): without it Pyright sends no unused-code hints.
+                    "publishDiagnostics": {"tagSupport": {"valueSet": [1]}},
                     "rename": {
                         "prepareSupport": True,
                         "prepareSupportDefaultBehavior": 1,
@@ -699,9 +707,10 @@ class PyrightLSPClient:
         """Return the analyzed diagnostics of one file.
 
         The file is analyzed after every open document that changed on disk has been
-        resynchronized, so an edited dependency is seen by its importer.
+        resynchronized, so an edited dependency is seen by its importer. Hint
+        diagnostics are not returned.
         """
-        return await self._pull_diagnostics(normalize_path(file_path), sync_peers=True)
+        return _without_hints(await self._pull_diagnostics(normalize_path(file_path), sync_peers=True))
 
     async def get_diagnostics_many(
         self,
@@ -712,6 +721,8 @@ class PyrightLSPClient:
         close_opened: bool = False,
     ) -> list[list[Diagnostic] | Exception]:
         """Return per-file diagnostics for a batch after ONE resync of the open documents.
+
+        Hint diagnostics are not returned.
 
         A per-file failure is returned in that file's slot (``BackendError`` or
         ``ToolInputError`` only: cancellation and programming errors propagate).
@@ -731,10 +742,32 @@ class PyrightLSPClient:
         stamp, so an edit that keeps both the size and the modification time is not
         noticed until the file changes again or the session restarts.
         """
-        if not close_opened:
-            return await self._pull_many(
+        if close_opened:
+            results = await self._pull_many_for_scan(
+                file_paths, concurrency=concurrency, stop_on_error=stop_on_error
+            )
+        else:
+            results = await self._pull_many(
                 file_paths, concurrency=concurrency, stop_on_error=stop_on_error, scan_owned=False
             )
+        return [_without_hints(slot) if isinstance(slot, list) else slot for slot in results]
+
+    async def get_diagnostics_with_hints_many(
+        self, file_paths: Sequence[str], *, concurrency: int
+    ) -> list[list[Diagnostic] | Exception]:
+        """Like :meth:`get_diagnostics_many`, keeping Pyright's Hint diagnostics.
+
+        For dead-code detection only: hints also mark parameters, imports and
+        unreachable code, so the caller must classify them.
+        """
+        return await self._pull_many(
+            file_paths, concurrency=concurrency, stop_on_error=False, scan_owned=False
+        )
+
+    async def _pull_many_for_scan(
+        self, file_paths: Sequence[str], *, concurrency: int, stop_on_error: bool
+    ) -> list[list[Diagnostic] | Exception]:
+        """Pull a batch and close the documents this scan opened."""
         scanned: set[str] = set()
         for path in file_paths:
             scanned.add(normalize_path(path))

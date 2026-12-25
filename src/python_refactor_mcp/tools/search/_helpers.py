@@ -64,15 +64,10 @@ class PyrightSearchBackend(Protocol):
         """Return the diagnostics of one file."""
         ...
 
-    async def get_diagnostics_many(
-        self,
-        file_paths: Sequence[str],
-        *,
-        concurrency: int = 1,
-        stop_on_error: bool = False,
-        close_opened: bool = False,
+    async def get_diagnostics_with_hints_many(
+        self, file_paths: Sequence[str], *, concurrency: int
     ) -> list[list[Diagnostic] | Exception]:
-        """Return per-file diagnostics (or the file's failure) after one resync of open documents."""
+        """Return per-file diagnostics, hints included, (or the file's failure) after one resync."""
         ...
 
     async def get_code_actions(
