@@ -16,3 +16,7 @@
 ## Evidence
 
 - Raised by the threading-lease plan (PR #225): rope projects are not thread-safe; the abandoned worker now outlives the request by design, so the overlap window is real.
+
+## Notes
+
+Reviewed plan (2026-12-25, clean after one amendment): one worker thread per RopeBackend, close() submits _close_now then shutdown(wait=False), change_signature preview and apply as one job; 17 files; ADR 0016 and fixed- fragment. Build on RopeBackend._dispatch from #257. File or keep jedi-overlapping-workers behind it.
