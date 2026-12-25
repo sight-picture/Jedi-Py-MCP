@@ -425,6 +425,58 @@ async def test_run_to_completion_reads_and_logs_a_cleanup_failure_when_cancelled
     assert isinstance(failure_records[0].exc_info[1], _CleanupFailure)
 
 
+@pytest.mark.asyncio
+async def test_shutdown_all_stops_every_workspace_when_one_shutdown_raises_a_base_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    registry = WorkspaceRegistry()
+    first_failure, second_failure = _CleanupFailure("first"), _CleanupFailure("second")
+    workspaces = [_mock_backends(Path(name).resolve()) for name in ("/one", "/two", "/three")]
+    for backends, failure in zip(workspaces, (first_failure, second_failure, None), strict=True):
+        backends._initialized = True
+        backends.pyright.shutdown.side_effect = failure
+        registry._workspaces[backends.config.workspace_root] = backends
+
+    with caplog.at_level(logging.WARNING, logger="python_refactor_mcp.workspace_registry"), pytest.raises(
+        _CleanupFailure
+    ) as raised:
+        await registry.shutdown_all()
+
+    assert raised.value is first_failure
+    for backends in workspaces:
+        backends.pyright.shutdown.assert_awaited_once()
+        backends.rope.close.assert_called_once()
+    logged = [r for r in caplog.records if "Workspace shutdown also failed" in r.getMessage()]
+    assert len(logged) == 1
+    assert logged[0].exc_info is not None
+    assert logged[0].exc_info[1] is second_failure
+
+
+@pytest.mark.asyncio
+async def test_shutdown_all_waits_for_a_deferred_shutdown_when_a_live_shutdown_fails() -> None:
+    registry = WorkspaceRegistry()
+    gates = _GatedShutdowns()
+    retired = _mock_backends(Path("/retired").resolve())
+    gates.gate(retired)
+    retired.acquire()
+    registry._retire([retired])
+    registry.release(retired)
+    await gates.entered.wait()
+    failing = _mock_backends(Path("/failing").resolve())
+    failing._initialized = True
+    failing.pyright.shutdown.side_effect = _CleanupFailure("live")
+    registry._workspaces[failing.config.workspace_root] = failing
+
+    teardown = asyncio.ensure_future(registry.shutdown_all())
+    finished, _ = await asyncio.wait({teardown}, timeout=0.1)
+    assert not finished
+
+    gates.release.set()
+    with pytest.raises(_CleanupFailure):
+        await teardown
+    assert not registry._retiring
+
+
 # ── WorkspaceRegistry implicit workspace selection ───────────────────────
 
 
@@ -802,6 +854,7 @@ async def test_evict_uses_lru_within_the_explicit_class() -> None:
     await registry._evict_lru()
 
     assert set(registry._workspaces) == {new}
+    assert registry.get_known_roots() == [old, new]
 
 
 @pytest.mark.asyncio
@@ -829,7 +882,8 @@ async def test_get_backends_evicts_auto_discovered_workspace_before_explicit(tmp
 
     assert set(registry._workspaces) == {explicit, auto_two}
     first_auto.pyright.shutdown.assert_awaited_once()
-    assert {explicit, auto_one, auto_two} <= set(registry.get_known_roots())
+    assert registry.get_known_roots() == [explicit, auto_two]
+    assert registry._auto_roots == {auto_two}
 
 
 @pytest.mark.asyncio

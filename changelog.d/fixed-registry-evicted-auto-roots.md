@@ -1,0 +1,1 @@
+- **Fixed:** Evicting an auto-discovered workspace now also forgets its root, so `server_status.known_roots` no longer lists roots that have no workspace; roots registered at startup stay.

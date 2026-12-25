@@ -136,7 +136,7 @@ async def test_search_scans_propagate_programming_errors(site: str, tmp_path: Pa
     source = tmp_path / "api.py"
     source.write_text("class Widget:\n    pass\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.side_effect = TypeError("bug")
     config = _config(tmp_path)
 
@@ -193,7 +193,7 @@ async def test_dead_code_detection_marks_unreferenced_symbols(tmp_path: Path) ->
     )
 
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = []
 
     result = await search.dead_code_detection(pyright, _config(tmp_path), str(source))
@@ -227,7 +227,7 @@ async def test_dead_code_detection_keeps_once_referenced_same_file_helper(tmp_pa
         return []
 
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.side_effect = _references
 
     result = await search.dead_code_detection(pyright, _config(tmp_path), str(source))
@@ -244,7 +244,7 @@ async def test_dead_code_detection_ignores_declaration_self_reference(tmp_path: 
     source.write_text("def dead_func():\n    return 1\n", encoding="utf-8")
 
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = [_location(source, 0, 4)]
 
     result = await search.dead_code_detection(pyright, _config(tmp_path), str(source))
@@ -257,7 +257,7 @@ async def test_dead_code_detection_reports_diagnostic_failures(tmp_path: Path) -
     source = tmp_path / "sample.py"
     source.write_text("# no symbols\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning(PyrightError("backend unavailable"))
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning(PyrightError("backend unavailable"))
 
     result = await search.dead_code_detection(pyright, _config(tmp_path), str(source))
 
@@ -362,7 +362,7 @@ async def test_symbol_scans_report_parse_failures(tool_name: str, tmp_path: Path
     invalid = tmp_path / "invalid.py"
     invalid.write_text("def broken(:\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
 
     result = await getattr(search, tool_name)(pyright, _config(tmp_path), str(invalid))
 
@@ -379,7 +379,7 @@ async def test_symbol_scans_report_missing_files(tool_name: str, tmp_path: Path)
     """An explicitly requested missing file remains visible in scan metadata."""
     missing = tmp_path / "missing.py"
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
 
     result = await getattr(search, tool_name)(pyright, _config(tmp_path), str(missing))
 
@@ -397,7 +397,7 @@ async def test_symbol_scans_report_missing_directory(tool_name: str, tmp_path: P
     """A nonexistent directory is a scan failure, never a clean empty result."""
     missing_root = tmp_path / "no-such-dir"
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
 
     result = await getattr(search, tool_name)(pyright, _config(tmp_path), directory=str(missing_root))
 
@@ -415,7 +415,7 @@ async def test_symbol_scans_report_missing_file_paths_member(tool_name: str, tmp
     present.write_text("VALUE = 1\n", encoding="utf-8")
     missing = tmp_path / "missing.py"
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = [_location(tmp_path / "other.py", 0, 0)]
 
     result = await getattr(search, tool_name)(
@@ -729,7 +729,7 @@ async def test_sweeps_skip_fixture_modules_under_tests_directory(tmp_path: Path)
     fixture.parent.mkdir(parents=True)
     fixture.write_text("class FixtureModel:\n    pass\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([])
     pyright.get_references.return_value = []
     config = _config(tmp_path)
 
@@ -744,18 +744,18 @@ async def test_sweeps_skip_fixture_modules_under_tests_directory(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_dead_code_detection_fetches_diagnostics_in_one_bounded_batch(tmp_path: Path) -> None:
-    """Diagnostics go through one get_diagnostics_many call, so open documents resync once."""
+    """Diagnostics go through one get_diagnostics_with_hints_many call, so open documents resync once."""
     first = tmp_path / "first.py"
     second = tmp_path / "second.py"
     first.write_text("VALUE = 1\n", encoding="utf-8")
     second.write_text("OTHER = 2\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[], []]
+    pyright.get_diagnostics_with_hints_many.return_value = [[], []]
     pyright.get_references.return_value = [_location(tmp_path / "x.py", 0, 0)]
 
     await search.dead_code_detection(pyright, _config(tmp_path), directory=str(tmp_path))
 
-    pyright.get_diagnostics_many.assert_awaited_once_with(
+    pyright.get_diagnostics_with_hints_many.assert_awaited_once_with(
         [str(first.resolve()), str(second.resolve())], concurrency=10
     )
     pyright.get_diagnostics.assert_not_awaited()
@@ -766,7 +766,7 @@ async def test_dead_code_detection_propagates_cancellation(tmp_path: Path) -> No
     source = tmp_path / "sample.py"
     source.write_text("VALUE = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = asyncio.CancelledError
+    pyright.get_diagnostics_with_hints_many.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
         await search.dead_code_detection(pyright, _config(tmp_path), str(source))
@@ -781,13 +781,13 @@ async def test_dead_code_detection_records_per_file_failure_and_filters_foreign_
     good.write_text("VALUE = 1\n", encoding="utf-8")
     bad.write_text("OTHER = 2\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [
+    pyright.get_diagnostics_with_hints_many.return_value = [
         PyrightError("boom"),  # bad.py sorts first
         [
             Diagnostic(
                 file_path=str(tmp_path / "elsewhere.py"),
                 range=Range(start=Position(line=0, character=0), end=Position(line=0, character=1)),
-                severity="hint",
+                severity="warning",
                 message='"Foreign" is not accessed',
                 code=None,
             )
@@ -801,3 +801,96 @@ async def test_dead_code_detection_records_per_file_failure_and_filters_foreign_
         (str(bad.resolve()), "diagnostics", "PyrightError")
     ]
     assert all(item.file_path != str(tmp_path / "elsewhere.py") for item in result.items)
+
+
+def _unused(source: str, path: Path, line: int, name: str, severity: str = "hint") -> Diagnostic:
+    column = source.splitlines()[line].find(name)
+    return Diagnostic(
+        file_path=str(path.resolve()),
+        range=Range(
+            start=Position(line=line, character=column),
+            end=Position(line=line, character=column + len(name)),
+        ),
+        severity=severity,
+        message=f'"{name}" is not accessed',
+        code=None,
+        tags=[1] if severity == "hint" else [],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "line", "name", "reported"),
+    [
+        pytest.param("def f():\n    value = 1\n", 1, "value", True, id="assignment"),
+        pytest.param("def f():\n    value: int = 1\n", 1, "value", True, id="annotated"),
+        pytest.param("def f():\n    if (value := 1):\n        pass\n", 1, "value", True, id="walrus"),
+        pytest.param("def f():\n    with g() as value:\n        pass\n", 1, "value", True, id="with-as"),
+        pytest.param(
+            "def f():\n    try:\n        pass\n    except E as value:\n        pass\n",
+            3, "value", True, id="except-as",
+        ),
+        pytest.param("def f(value):\n    pass\n", 0, "value", False, id="parameter"),
+        pytest.param("def f(value):\n    value = 1\n", 1, "value", False, id="rebound-parameter"),
+        pytest.param("def f():\n    _value = 1\n", 1, "_value", False, id="underscore"),
+        pytest.param("def f():\n    import os\n", 1, "os", False, id="import"),
+        pytest.param("def f():\n    @d\n    def inner():\n        pass\n", 2, "inner", False, id="nested-def"),
+        pytest.param("def f():\n    class Local:\n        pass\n", 1, "Local", False, id="nested-class"),
+        pytest.param("value = 1\n", 0, "value", False, id="module-level"),
+        pytest.param("class C:\n    value = 1\n", 1, "value", False, id="class-level"),
+        pytest.param("def f():\n    for value in x:\n        pass\n", 1, "value", False, id="for-target"),
+        pytest.param("def f():\n    value, other = x\n", 1, "value", False, id="unpacking"),
+        pytest.param("def f():\n    value = 1\n    return locals()\n", 1, "value", False, id="locals-scope"),
+        pytest.param("def f():\n    global value\n    value = 1\n", 2, "value", False, id="global"),
+    ],
+)
+async def test_dead_code_detection_reports_only_unused_local_variables_from_hints(
+    tmp_path: Path, source: str, line: int, name: str, reported: bool
+) -> None:
+    """An unused hint becomes an item only for a removable function-local binding."""
+    path = tmp_path / "sample.py"
+    path.write_text(source, encoding="utf-8")
+    pyright = AsyncMock()
+    pyright.get_diagnostics_with_hints_many.return_value = [[_unused(source, path, line, name)]]
+    pyright.get_references.return_value = [_location(tmp_path / "x.py", 0, 0)]
+
+    result = await search.dead_code_detection(pyright, _config(tmp_path), str(path))
+
+    assert [(item.name, item.kind) for item in result.items] == ([(name, "variable")] if reported else [])
+
+
+@pytest.mark.asyncio
+async def test_dead_code_detection_ignores_unreachable_hints_and_keeps_rule_diagnostics(tmp_path: Path) -> None:
+    """Unreachable hints add nothing; a configured rule's diagnostic wins over the hint for its binding."""
+    source = "def f():\n    value = 1\n    return\n    print()\n"
+    path = tmp_path / "sample.py"
+    path.write_text(source, encoding="utf-8")
+    unreachable = _unused(source, path, 3, "print").model_copy(update={"message": "Code is unreachable"})
+    pyright = AsyncMock()
+    pyright.get_diagnostics_with_hints_many.return_value = [
+        [_unused(source, path, 1, "value", "warning"), _unused(source, path, 1, "value"), unreachable]
+    ]
+    pyright.get_references.return_value = [_location(tmp_path / "x.py", 0, 0)]
+
+    result = await search.dead_code_detection(pyright, _config(tmp_path), str(path))
+
+    assert [(item.name, item.kind) for item in result.items] == [("value", "symbol")]
+
+
+@pytest.mark.asyncio
+async def test_dead_code_detection_applies_exclude_patterns_to_diagnostic_items(tmp_path: Path) -> None:
+    """exclude_patterns drops an unused local, not only a reference-count candidate."""
+    source = "def f():\n    skipped = 1\n    kept = 2\n"
+    path = tmp_path / "sample.py"
+    path.write_text(source, encoding="utf-8")
+    pyright = AsyncMock()
+    pyright.get_diagnostics_with_hints_many.return_value = [
+        [_unused(source, path, 1, "skipped"), _unused(source, path, 2, "kept")]
+    ]
+    pyright.get_references.return_value = [_location(tmp_path / "x.py", 0, 0)]
+
+    result = await search.dead_code_detection(
+        pyright, _config(tmp_path), str(path), exclude_patterns=["^skip"]
+    )
+
+    assert [item.name for item in result.items] == ["kept"]

@@ -47,10 +47,20 @@ async def _run_to_completion(coro: Coroutine[Any, Any, None]) -> None:
 
 
 async def _shutdown_all(backends_list: list[WorkspaceBackends]) -> None:
-    """Shut every backend in *backends_list* down, one after another."""
+    """Shut every backend in *backends_list* down concurrently.
+
+    A backend whose shutdown raises does not skip the others: the first failure is raised
+    once all have finished, further ones are logged. ``KeyboardInterrupt`` and
+    ``SystemExit`` are not isolated: they escape ``gather`` at once.
+    """
     for backends in backends_list:
         _LOGGER.info("Shutting down workspace: %s", backends.config.workspace_root)
-        await backends.shutdown()
+    results = await asyncio.gather(*(backends.shutdown() for backends in backends_list), return_exceptions=True)
+    failures = [result for result in results if isinstance(result, BaseException)]
+    for failure in failures[1:]:
+        _LOGGER.warning("Workspace shutdown also failed", exc_info=failure)
+    if failures:
+        raise failures[0]
 
 
 @dataclass(eq=False)
@@ -106,7 +116,12 @@ class WorkspaceBackends:
         self._initialized = True
 
     async def shutdown(self) -> None:
-        """Stop all backends, releasing subprocess and file handles."""
+        """Stop all backends, releasing subprocess and file handles.
+
+        A no-op until :meth:`initialize` has succeeded, so it must not race that call. The
+        registry cannot: it publishes an instance only after ``initialize`` returns, and a
+        failed or cancelled ``initialize`` releases what it started.
+        """
         if not self._initialized:
             return
         self._initialized = False
@@ -156,7 +171,8 @@ class WorkspaceRegistry:
         self._workspaces: dict[Path, WorkspaceBackends] = {}
         self._known_roots: list[Path] = []
         # Invariant: a subset of _known_roots. Roots found by marker discovery rather
-        # than registered through set_roots; they are evicted ahead of explicit roots.
+        # than registered through set_roots; they are evicted ahead of explicit roots, and
+        # each has a registered workspace: eviction forgets the root with it.
         self._auto_roots: set[Path] = set()
         # Unregistered backends still held by a request: shut down on their last release,
         # or by shutdown_all. Leases are only taken while registered, so none is added here.
@@ -403,14 +419,19 @@ class WorkspaceRegistry:
         evict_root, evict_backends = candidates[0]
         _LOGGER.info("Evicting LRU workspace: %s (last_accessed=%.1f)", evict_root, evict_backends.last_accessed)
         del self._workspaces[evict_root]
+        if evict_root in self._auto_roots:
+            self._auto_roots.remove(evict_root)
+            self._known_roots.remove(evict_root)
         for idle in self._retire([evict_backends]):
             await idle.shutdown()
 
     async def _stop_everything(self, backends_list: list[WorkspaceBackends]) -> None:
         """Shut *backends_list* down, then wait for every deferred shutdown already running."""
-        await _shutdown_all(backends_list)
-        while self._retiring:
-            await asyncio.gather(*self._retiring, return_exceptions=True)
+        try:
+            await _shutdown_all(backends_list)
+        finally:
+            while self._retiring:
+                await asyncio.gather(*self._retiring, return_exceptions=True)
 
     async def shutdown_all(self) -> None:
         """Shut down all workspace backends, leased ones included. Called during server teardown.

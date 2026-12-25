@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from python_refactor_mcp.config import ServerConfig
@@ -15,6 +17,7 @@ from python_refactor_mcp.models import (
     Range,
     ScanFailure,
 )
+from python_refactor_mcp.util.scan import parse_python_file
 
 from ._helpers import (
     DIAGNOSTIC_TAG_UNNECESSARY,
@@ -25,6 +28,11 @@ from ._helpers import (
 )
 
 _SCAN_CONCURRENCY = 10
+
+_UNACCESSED_HINT = re.compile(r'"([^"]+)" is not accessed')
+# Calls that can read a local by name, which Pyright does not count as an access.
+_NAMESPACE_READERS = frozenset({"locals", "vars", "eval", "exec"})
+_NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
 
 def _is_dead_code_diagnostic(diagnostic: Diagnostic) -> bool:
@@ -48,6 +56,96 @@ def _dead_item_from_diagnostic(diagnostic: Diagnostic) -> DeadCodeItem:
         reason=reason,
         confidence=score_dead_code_confidence(name, reason),
     )
+
+
+def _own_scope_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Yield the nodes of a function body without entering nested functions, classes or lambdas."""
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _NESTED_SCOPES):
+            continue
+        yield node
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def _removable_locals(tree: ast.Module) -> set[tuple[int, str]]:
+    """Return ``(line, name)`` of the function-local bindings that can be deleted when unused.
+
+    An allow-list: assignment, annotated assignment, walrus, ``with ... as name`` and
+    ``except ... as name``. Loop, unpacking, comprehension and ``match`` targets are
+    syntactically required; parameters, ``_`` names, ``global``/``nonlocal`` names and
+    every local of a function that reads its namespace by name are never reported.
+    """
+    removable: set[tuple[int, str]] = set()
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        arguments = function.args
+        kept = {
+            argument.arg
+            for argument in (
+                *arguments.posonlyargs,
+                *arguments.args,
+                *arguments.kwonlyargs,
+                arguments.vararg,
+                arguments.kwarg,
+            )
+            if argument is not None
+        }
+        bindings: list[tuple[int, str]] = []
+        reads_namespace = False
+        for node in _own_scope_nodes(function):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+                targets = [node.target]
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                targets = [node.optional_vars]
+            elif isinstance(node, ast.ExceptHandler) and node.name is not None:
+                bindings.append((node.lineno - 1, node.name))
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                kept.update(node.names)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                reads_namespace = reads_namespace or node.func.id in _NAMESPACE_READERS
+            bindings.extend(
+                (target.lineno - 1, target.id) for target in targets if isinstance(target, ast.Name)
+            )
+        if not reads_namespace:
+            removable.update(
+                (line, name) for line, name in bindings if name not in kept and not name.startswith("_")
+            )
+    return removable
+
+
+def _unused_local_items(diagnostics: list[Diagnostic]) -> list[DeadCodeItem]:
+    """Convert the unused hints of one file into items for its removable local variables."""
+    candidates = [
+        (diagnostic, match[1])
+        for diagnostic in diagnostics
+        if diagnostic.severity == "hint" and (match := _UNACCESSED_HINT.fullmatch(diagnostic.message))
+    ]
+    if not candidates:
+        return []
+    # A file that does not parse is already a symbol_scan failure; report no guesses for it.
+    parsed, _failure = parse_python_file(candidates[0][0].file_path)
+    if parsed is None:
+        return []
+    removable = _removable_locals(parsed.tree)
+    reason = "unused diagnostic"
+    return [
+        DeadCodeItem(
+            name=name,
+            kind="variable",
+            file_path=diagnostic.file_path,
+            range=diagnostic.range,
+            reason=reason,
+            confidence=score_dead_code_confidence(name, reason),
+        )
+        for diagnostic, name in candidates
+        if (diagnostic.range.start.line, name) in removable
+    ]
 
 
 async def _check_symbol(
@@ -116,14 +214,19 @@ async def dead_code_detection(
     # Phase 1: Collect diagnostics for all target files in one batch (one resync of the
     # open documents, bounded concurrency). A per-file failure is a scan failure;
     # cancellation propagates.
-    diag_results = await pyright.get_diagnostics_many(
+    diag_results = await pyright.get_diagnostics_with_hints_many(
         [str(path) for path in target_files], concurrency=_SCAN_CONCURRENCY
     )
-    all_diagnostics: list[Diagnostic] = []
+    rule_items: list[DeadCodeItem] = []
+    hint_items: list[DeadCodeItem] = []
     scan_failures: list[ScanFailure] = list(resolved.failures)
     for path, diag_result in zip(target_files, diag_results, strict=True):
         if isinstance(diag_result, list):
-            all_diagnostics.extend(d for d in diag_result if d.file_path in target_paths)
+            own = [d for d in diag_result if d.file_path in target_paths]
+            rule_items.extend(
+                _dead_item_from_diagnostic(d) for d in own if d.severity != "hint" and _is_dead_code_diagnostic(d)
+            )
+            hint_items.extend(_unused_local_items(own))
         else:
             scan_failures.append(
                 ScanFailure(
@@ -133,10 +236,10 @@ async def dead_code_detection(
                 )
             )
 
-    for diagnostic in all_diagnostics:
-        if not _is_dead_code_diagnostic(diagnostic):
+    # Rule diagnostics come last so they win over the hint for the same binding.
+    for item in (*hint_items, *rule_items):
+        if any(pattern.search(item.name) for pattern in compiled_excludes):
             continue
-        item = _dead_item_from_diagnostic(diagnostic)
         key = (item.file_path, item.name, item.range.start.line, item.range.start.character)
         dead_items[key] = item
 
