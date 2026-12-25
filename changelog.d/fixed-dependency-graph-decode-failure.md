@@ -1,0 +1,1 @@
+- **Fixed:** A file that is not valid UTF-8 no longer discards the results of `get_module_dependencies`, `get_coupling_metrics` or `find_type_users`; dependency tools record it in `scan_failures`.

@@ -579,6 +579,21 @@ async def test_find_type_users_classifies_each_bucket(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_find_type_users_keeps_readable_sites_when_one_file_is_not_utf8(tmp_path: Path) -> None:
+    target = _write_foo_fixture(tmp_path)
+    invalid = tmp_path / "invalid.py"
+    invalid.write_bytes(b"x: Foo  # \xff\n")
+    readable = _foo_locations(str(target))["instantiation"][0]
+    pyright = AsyncMock()
+    pyright.get_references.return_value = [_location(str(invalid), 0, 3), readable]
+
+    result = await analysis.find_type_users(pyright, AsyncMock(), str(target), 0, 6)
+
+    assert result.by_kind["instantiation"] == 1
+    assert result.by_kind["other"] == 1
+
+
+@pytest.mark.asyncio
 async def test_find_type_users_kinds_filter(tmp_path: Path) -> None:
     """`kinds=['instantiation']` returns only that bucket; by_kind still totals all."""
     target = _write_foo_fixture(tmp_path)

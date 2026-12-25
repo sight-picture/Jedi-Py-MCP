@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
+from python_refactor_mcp.errors import BackendError
 from python_refactor_mcp.tools import metrics
+from python_refactor_mcp.tools.refactoring import fix_circular_imports
 from tests.helpers import make_config
 
 
@@ -14,6 +17,31 @@ def _write_module(path: Path, source: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(source, encoding="utf-8")
     return path
+
+
+@pytest.mark.asyncio
+async def test_decode_failure_keeps_readable_graph_and_blocks_circular_apply(tmp_path: Path) -> None:
+    first = _write_module(tmp_path / "first.py", "import second\n")
+    second = _write_module(tmp_path / "second.py", "import first\n")
+    invalid = tmp_path / "invalid.py"
+    invalid.write_bytes(b"secret_marker = '\xff'\n")
+    originals = {path: path.read_bytes() for path in (first, second, invalid)}
+    config = make_config(tmp_path)
+
+    graph = await metrics.get_module_dependencies(config)
+    coupling = await metrics.get_coupling_metrics(config)
+
+    cycle = sorted(str(path.resolve()) for path in (first, second))
+    assert graph.circular_dependencies == [cycle]
+    assert [(f.file_path, f.error_type) for f in graph.scan_failures] == [
+        (str(invalid.resolve()), "UnicodeDecodeError")
+    ]
+    assert "secret_marker" not in graph.model_dump_json()
+    assert coupling.scan_failures == graph.scan_failures
+    assert sorted(item.module for item in coupling.items) == cycle
+    with pytest.raises(BackendError, match="1 failure"):
+        await fix_circular_imports(AsyncMock(), config, apply=True)
+    assert {path: path.read_bytes() for path in originals} == originals
 
 
 @pytest.mark.asyncio
