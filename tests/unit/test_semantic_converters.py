@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -234,28 +235,70 @@ async def test_convert_to_dataclass_apply_writes_and_refreshes(tmp_path: Path) -
     pyright.get_diagnostics.assert_awaited_once_with(str(target))
 
 
-@pytest.mark.asyncio
-async def test_convert_to_dataclass_ignores_same_named_nested_class(tmp_path: Path) -> None:
-    target = tmp_path / "models.py"
-    target.write_text(
-        "class Container:\n"
-        "    class User:\n"
-        "        def __init__(self, nested: str):\n"
-        "            self.nested = nested\n"
-        "\n"
-        "class User:\n"
-        "    def __init__(self, name: str):\n"
-        "        self.name = name\n",
-        encoding="utf-8",
-    )
-    pyright = AsyncMock()
+_DATACLASS_TARGET = "class User:\n    def __init__(self, name: str):\n        self.name = name\n"
+_PYDANTIC_TARGET = (
+    "class User:\n    def __init__(self, *, age: int):\n        if age < 0:\n"
+    "            raise ValueError('bad')\n        self.age = age\n"
+)
+_TYPEDDICT_TARGET = "def build():\n    return {'count': 1}\n"
+_SUPERCLASS_TARGET = "class User:\n    def m(self):\n        return 1\n"
 
-    result = await refactoring.convert_to_dataclass(pyright, str(target), "User")
+# (tool, top-level target, same-named definition elsewhere in the module, extra arguments)
+_SAME_NAME_CASES = {
+    "dataclass-class-in-class": (
+        "convert_to_dataclass",
+        _DATACLASS_TARGET,
+        "class Container:\n" + textwrap.indent(_DATACLASS_TARGET, "    "),
+        {"class_name": "User"},
+    ),
+    "dataclass-class-in-function": (
+        "convert_to_dataclass",
+        _DATACLASS_TARGET,
+        "def make():\n" + textwrap.indent(_DATACLASS_TARGET, "    "),
+        {"class_name": "User"},
+    ),
+    "pydantic-class-without-init-in-function": (
+        "convert_to_pydantic",
+        _PYDANTIC_TARGET,
+        "def make():\n    class User:\n        pass\n",
+        {"class_name": "User"},
+    ),
+    "typeddict-method": (
+        "convert_to_typeddict",
+        _TYPEDDICT_TARGET,
+        "class Report:\n    def build(self):\n        return 2\n",
+        {"function_name": "build", "typed_dict_name": "Totals"},
+    ),
+    "typeddict-function-under-if": (
+        "convert_to_typeddict",
+        _TYPEDDICT_TARGET,
+        "if True:\n    def build():\n        return 2\n",
+        {"function_name": "build", "typed_dict_name": "Totals"},
+    ),
+    "superclass-class-in-function": (
+        "extract_superclass",
+        _SUPERCLASS_TARGET,
+        "def make():\n" + textwrap.indent(_SUPERCLASS_TARGET, "    "),
+        {"class_name": "User", "base_class_name": "Base", "members": ["m"]},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_SAME_NAME_CASES))
+@pytest.mark.asyncio
+async def test_converters_rewrite_only_the_top_level_definition(tmp_path: Path, case: str) -> None:
+    """A same-named definition that is not the top-level target stays byte-identical."""
+    tool_name, top_level, other, arguments = _SAME_NAME_CASES[case]
+    target = tmp_path / "models.py"
+    target.write_text(f"{other}\n\n{top_level}", encoding="utf-8")
+    pyright = AsyncMock()
+    pyright.get_hover.return_value = _type_info("int")
+
+    result = await getattr(refactoring, tool_name)(pyright, str(target), **arguments)
 
     converted = result.edits[0].new_text
-    assert converted.count("@dataclass") == 1
-    assert converted.count("def __init__") == 1
-    assert "            self.nested = nested" in converted
+    assert other in converted
+    assert top_level not in converted
 
 
 @pytest.mark.asyncio
@@ -883,6 +926,18 @@ _REFUSAL_CASES = {
         "convert_to_dataclass",
         "value = 1\n",
         {"class_name": "User"},
+        "Top-level class 'User' not found (parameter: class_name)",
+    ),
+    "superclass-class-only-in-function": (
+        "extract_superclass",
+        "def make():\n    class User:\n        def m(self):\n            pass\n",
+        {"class_name": "User", "base_class_name": "Base", "members": ["m"]},
+        "Top-level class 'User' not found (parameter: class_name)",
+    ),
+    "superclass-class-only-under-if": (
+        "extract_superclass",
+        "if True:\n    class User:\n        def m(self):\n            pass\n",
+        {"class_name": "User", "base_class_name": "Base", "members": ["m"]},
         "Top-level class 'User' not found (parameter: class_name)",
     ),
     "pydantic-missing-guard": (
