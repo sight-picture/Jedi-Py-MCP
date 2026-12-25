@@ -207,6 +207,16 @@ def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
     return sorted(set(unsafe))
 
 
+def _raise_unless_gone(error: OSError) -> None:
+    """Fail a walk on an unlistable folder; a folder that is gone holds nothing to lose.
+
+    ``os.walk`` otherwise skips it, and the revert safety check would pass on contents
+    it never saw. A missing created folder is reported by the ``placed`` check.
+    """
+    if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+        raise error
+
+
 def _unrecorded_entries(folder: str, project: Any, created: dict[str, Any], placed: set[str]) -> list[str]:
     """Return what removing the created *folder* would delete that history did not put there.
 
@@ -215,7 +225,7 @@ def _unrecorded_entries(folder: str, project: Any, created: dict[str, Any], plac
     """
     root = project.root.real_path
     found: list[str] = []
-    for current, folders, files in os.walk(folder):
+    for current, folders, files in os.walk(folder, onerror=_raise_unless_gone):
         enter: list[str] = []
         for name in folders + files:
             child = os.path.join(current, name)
@@ -1272,7 +1282,8 @@ class RopeBackend:
                     + ", ".join(missing)
                 )
 
-            with TemporaryDirectory(prefix="python-refactor-split-") as temp_dir:
+            # Cleanup of an unreadable tree must not replace the failure that reports it.
+            with TemporaryDirectory(prefix="python-refactor-split-", ignore_cleanup_errors=True) as temp_dir:
                 temp_root = Path(temp_dir)
                 for relative, content in snapshots.items():
                     temp_path = temp_root / relative
@@ -1315,7 +1326,7 @@ class RopeBackend:
 
                 unexpected_python = sorted(
                     path.relative_to(temp_root)
-                    for path in temp_root.rglob("*.py")
+                    for path in python_files(temp_root, exclude_dirs=set()).require_complete(RopeError)
                     if path.relative_to(temp_root) not in snapshots
                 )
                 if unexpected_python:

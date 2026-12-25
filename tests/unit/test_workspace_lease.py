@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -24,6 +25,7 @@ from python_refactor_mcp.backends._threading import run_in_thread
 from python_refactor_mcp.errors import PyrightError, RopeError, ToolInputError, WorkspaceResolutionError
 from python_refactor_mcp.tool_runtime import MultiWorkspaceContext, get_current_backends, tool_error_boundary
 from python_refactor_mcp.workspace_registry import WorkspaceBackends, WorkspaceRegistry
+from tests.helpers import start_before_timeout
 
 
 class _CleanupFailure(BaseException):
@@ -556,7 +558,8 @@ async def _drain() -> None:
 class _BlockedWorker:
     """A tool whose backend work blocks on a gate; the gate is always opened in a finally."""
 
-    def __init__(self, *, timeout: float = 30.0) -> None:
+    def __init__(self, *, timeout: float = 30.0, executor: ThreadPoolExecutor | None = None) -> None:
+        self.executor = executor
         self.gate = threading.Event()
         self.started = threading.Event()
         self.timeout = timeout
@@ -569,7 +572,12 @@ class _BlockedWorker:
     async def tool(self, ctx: Any, file_path: str) -> int:
         _ = (ctx, file_path)
         return await run_in_thread(
-            self.work, timeout=self.timeout, error_cls=RopeError, op_name="rope.blocked", executor=None, logger=None
+            self.work,
+            timeout=self.timeout,
+            error_cls=RopeError,
+            op_name="rope.blocked",
+            executor=self.executor,
+            logger=None,
         )
 
 
@@ -612,17 +620,20 @@ async def test_a_cancelled_handler_keeps_a_retired_workspace_open_until_the_work
 
 @pytest.mark.asyncio
 async def test_a_timed_out_worker_keeps_a_retired_workspace_open_until_it_returns(
-    tmp_path: Path, world: _World
+    tmp_path: Path, world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(tmp_path, "project")
     registry = await _live_registry(project)
-    worker = _BlockedWorker(timeout=0.05)
+    executor = ThreadPoolExecutor(max_workers=1)
+    worker = _BlockedWorker(timeout=0.05, executor=executor)
     backends = registry.active_backends()[0]
     try:
-        call = asyncio.ensure_future(
-            tool_error_boundary(worker.tool)(_boundary_ctx(registry), file_path=_source(project))
-        )
-        await _until(worker.started.is_set)
+        with monkeypatch.context() as patch:
+            start_before_timeout(patch, executor, worker.started)
+            call = asyncio.ensure_future(
+                tool_error_boundary(worker.tool)(_boundary_ctx(registry), file_path=_source(project))
+            )
+            await _until(worker.started.is_set)
         await registry.set_roots([])
         with pytest.raises(ToolError):
             await call

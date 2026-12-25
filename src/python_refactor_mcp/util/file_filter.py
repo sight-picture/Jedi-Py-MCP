@@ -29,7 +29,7 @@ DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
-class PythonFileScan:
+class FileScan:
     """Files found during a workspace walk and the entries it could not inspect."""
 
     files: list[Path]
@@ -58,13 +58,18 @@ def scan_path_kind(path: Path) -> int | None:
 def python_files(
     root: Path,
     exclude_dirs: set[str] | None = None,
-) -> PythonFileScan:
+) -> FileScan:
     """Find Python files and enumeration failures below *root* in stable order.
 
     Prune excluded subtrees before descent, using ``DEFAULT_EXCLUDE_DIRS``
     when *exclude_dirs* is ``None``.
     """
     effective = exclude_dirs if exclude_dirs is not None else DEFAULT_EXCLUDE_DIRS
+    return scan_files(root, ".py", effective)
+
+
+def scan_files(root: Path, suffix: str, exclude_dirs: set[str] | frozenset[str]) -> FileScan:
+    """Find files ending in *suffix* and enumeration failures below *root* in stable order."""
     results: list[Path] = []
     failures: list[ScanFailure] = []
 
@@ -85,16 +90,16 @@ def python_files(
                     path = directory / entry.name
                     try:
                         if entry.is_dir():
-                            if entry.name not in effective:
+                            if entry.name not in exclude_dirs:
                                 children.append(path)
-                        elif entry.name.endswith(".py") and scan_path_kind(path) == stat.S_IFREG:
+                        elif entry.name.endswith(suffix) and scan_path_kind(path) == stat.S_IFREG:
                             results.append(path)
                     except OSError as error:
                         record_error(path, error)
         except OSError as error:
             record_error(directory, error)
         pending.extend(reversed(children))
-    return PythonFileScan(
+    return FileScan(
         files=sorted(results),
         failures=sorted(failures, key=lambda failure: (failure.file_path, failure.error_type)),
     )

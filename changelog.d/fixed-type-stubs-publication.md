@@ -1,0 +1,1 @@
+- **Fixed:** `create_type_stubs` publishes the stub package in one rename, so a cancelled call or a failed copy no longer leaves a partial package that blocks the next call.
