@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import tokenize
+import uuid
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -72,6 +73,26 @@ async def _run_pyright_createstub(config: ServerConfig, package_name: str, cwd: 
     return returncode, stdout_bytes.decode("utf-8", errors="replace")
 
 
+def _publish_stubs(generated: Path, target: Path) -> None:
+    """Make *target* appear complete or not at all.
+
+    Scratch and workspace can be on different volumes, so copy to a sibling of
+    *target* and rename that into place. Synchronous on purpose: with no await,
+    cancellation cannot interrupt it or remove the scratch tree under it.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Not mkdtemp: on Windows its owner-only ACL would stay on the published stubs.
+    staged = target.with_name(f".stub-{uuid.uuid4().hex[:8]}")
+    try:
+        shutil.copytree(generated, staged)
+        # Checked after the subprocess: a target created meanwhile is refused.
+        if target.exists():
+            raise ToolInputError(f"Stub target already exists: {target} (parameters: package_name, output_dir)")
+        staged.rename(target)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)  # nothing left there after the rename
+
+
 async def create_type_stubs(
     config: ServerConfig,
     package_name: str,
@@ -118,12 +139,7 @@ async def create_type_stubs(
                 f"Pyright produced no .pyi stubs for '{package_name}' (parameter: package_name)"
             )
 
-        stub_root.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            # Re-checked after the subprocess: shutil.move would nest into a directory
-            # created meanwhile instead of refusing it.
-            raise ToolInputError(f"Stub target already exists: {target} (parameters: package_name, output_dir)")
-        await asyncio.to_thread(shutil.move, str(generated), str(target))
+        _publish_stubs(generated, target)
 
     files = sorted(str(target / stub) for stub in stubs)
     return TypeStubCreationResult(package_name=package_name, output_dir=str(stub_root), files=files)

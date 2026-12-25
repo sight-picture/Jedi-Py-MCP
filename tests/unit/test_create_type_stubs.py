@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +156,55 @@ async def test_unlistable_generated_folder_fails_before_publication(
         await create_type_stubs(_config(tmp_path), "pkg")
 
     assert not (tmp_path / "typings" / "pkg").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", ["cancel", "copy_error"])
+async def test_interrupted_publication_leaves_no_partial_target(
+    tmp_path: Path, fake_cli: _FakeCli, monkeypatch: pytest.MonkeyPatch, interruption: str
+) -> None:
+    """Scratch and workspace can be on different volumes; the target appears whole or not at all."""
+    stub_root = tmp_path / "typings"
+    target = stub_root / "pkg"
+    original_rename, original_scandir = os.rename, os.scandir
+    loop, loop_thread = asyncio.get_running_loop(), threading.current_thread()
+    release = threading.Event()
+    interrupted: list[Path] = []
+
+    def rename(source: str | os.PathLike[str], destination: str | os.PathLike[str]) -> None:
+        if not Path(source).is_relative_to(stub_root):
+            raise OSError(errno.EXDEV, "cross-device link")
+        original_rename(source, destination)
+
+    def scandir(path: str | os.PathLike[str] = ".") -> object:
+        directory = Path(path)
+        copying = stub_root.exists() and directory.name == "sub" and not directory.is_relative_to(stub_root)
+        if copying and not interrupted:
+            interrupted.append(directory)
+            if interruption == "copy_error":
+                raise OSError(errno.ENOSPC, "disk full")
+            loop.call_soon_threadsafe(task.cancel)
+            # A worker thread stays mid-copy until the test has looked; the loop thread cannot wait.
+            if threading.current_thread() is not loop_thread:
+                release.wait(timeout=10)
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "scandir", scandir)
+    task = asyncio.create_task(create_type_stubs(_config(tmp_path), "pkg"))
+
+    try:
+        with contextlib.suppress(asyncio.CancelledError, OSError):
+            await task
+
+        assert interrupted
+        published = [item.name for item in stub_root.iterdir()]
+        assert published in ([], ["pkg"])
+        if published:
+            assert (target / "__init__.pyi").is_file()
+            assert (target / "sub" / "mod.pyi").is_file()
+    finally:
+        release.set()
 
 
 class _HungProcess:
