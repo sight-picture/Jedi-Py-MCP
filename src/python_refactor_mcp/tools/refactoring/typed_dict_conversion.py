@@ -80,6 +80,48 @@ class _ReturnCollector(cst.CSTVisitor):
         self.returns.append(node)
 
 
+def _is_mangled_in_class_body(name: str) -> bool:
+    return name.startswith("__") and not name.endswith("__")
+
+
+def _string_literal(value: str) -> cst.SimpleString:
+    return cst.SimpleString(repr(value))
+
+
+def _typed_dict_definition(plan: _TypedDictPlan) -> cst.ClassDef | cst.SimpleStatementLine:
+    """Build the ``TypedDict`` statement, in class form unless that would rename a key.
+
+    Python mangles a private-looking name in a class body, so such keys need the
+    functional form. Its field types are string literals: the form evaluates them
+    eagerly, and the statement sits above definitions they may name.
+    """
+    if not any(_is_mangled_in_class_body(name) for name, _annotation in plan.fields):
+        return cst.ClassDef(
+            name=cst.Name(plan.typed_dict_name),
+            bases=[cst.Arg(value=plan.base)],
+            body=cst.IndentedBlock(
+                body=[
+                    cst.SimpleStatementLine(
+                        body=[cst.AnnAssign(target=cst.Name(name), annotation=cst.Annotation(annotation))]
+                    )
+                    for name, annotation in plan.fields
+                ]
+            ),
+        )
+    fields = cst.Dict(
+        [
+            cst.DictElement(
+                key=_string_literal(name),
+                value=_string_literal(cst.Module([]).code_for_node(annotation)),
+            )
+            for name, annotation in plan.fields
+        ]
+    )
+    call = cst.Call(func=plan.base, args=[cst.Arg(_string_literal(plan.typed_dict_name)), cst.Arg(fields)])
+    target = cst.AssignTarget(cst.Name(plan.typed_dict_name))
+    return cst.SimpleStatementLine(body=[cst.Assign(targets=[target], value=call)])
+
+
 def _top_level_function(module: cst.Module, function_name: str) -> cst.FunctionDef:
     matches = [
         statement
@@ -277,22 +319,7 @@ class ConvertToTypedDictTransformer(cst.CSTTransformer):
         return updated_node.with_changes(returns=cst.Annotation(annotation=cst.Name(self._plan.typed_dict_name)))
 
     def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:  # noqa: N802
-        fields = [
-            cst.SimpleStatementLine(
-                body=[
-                    cst.AnnAssign(
-                        target=cst.Name(name),
-                        annotation=cst.Annotation(annotation),
-                    )
-                ]
-            )
-            for name, annotation in self._plan.fields
-        ]
-        typed_dict = cst.ClassDef(
-            name=cst.Name(self._plan.typed_dict_name),
-            bases=[cst.Arg(value=self._plan.base)],
-            body=cst.IndentedBlock(body=fields),
-        )
+        typed_dict = _typed_dict_definition(self._plan)
         body = list(updated_node.body)
         insert_at = import_insertion_index(body, after_import_block=True)
         if self._plan.import_statement is not None:

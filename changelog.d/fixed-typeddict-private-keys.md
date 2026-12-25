@@ -1,0 +1,1 @@
+- **Fixed:** `convert_to_typeddict` keeps private-looking keys such as `__token` exact: when a class body would mangle a key, it generates the functional `TypedDict(...)` form with quoted field types (typeddict-literal-field-identity).
