@@ -31,6 +31,7 @@ from libcst.metadata import MetadataWrapper
 
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Position, Range, TextEdit
+from python_refactor_mcp.util import cst_parse
 from python_refactor_mcp.util.diff import (
     apply_text_edits_atomically,
     write_atomic_if_unchanged,
@@ -53,10 +54,11 @@ def parse_module(source: str, file_path: str) -> cst.Module:
 
     Raises ``ToolInputError`` (not LibCST's native ``ParserSyntaxError``): an
     unparseable file is the caller's input, so every CST-based tool reports the
-    file and the position of the error.
+    file and the position of the error, or ``SourceTooDeepError`` for source
+    the parser cannot survive.
     """
     try:
-        return cst.parse_module(source)
+        return cst_parse.parse_module(source, file_path)
     except cst.ParserSyntaxError as exc:
         raise ToolInputError(
             f"Failed to parse {file_path} as Python source (line {exc.editor_line}, column {exc.editor_column})"

@@ -20,6 +20,7 @@ from libcst.metadata import CodePosition, MetadataWrapper, PositionProvider
 
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
+from python_refactor_mcp.util import cst_parse
 from python_refactor_mcp.util.cst_apply import (
     apply_cst_transformer,
     read_cst_source_snapshot,
@@ -211,7 +212,9 @@ def _annotation_from_hover(field_name: str, type_string: str) -> cst.BaseExpress
         )
     candidate = _widen_literal_type(field_name, candidate)
     try:
-        return cst.parse_expression(candidate)
+        return cst_parse.parse_expression(
+            candidate, f"The inferred type of field {field_name!r} (parameter: function_name)"
+        )
     except cst.ParserSyntaxError as exc:
         raise ToolInputError(
             f"Pyright returned an unusable type for field {field_name!r} (parameter: function_name)"

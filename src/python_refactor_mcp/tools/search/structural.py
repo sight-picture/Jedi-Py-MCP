@@ -14,7 +14,7 @@ from libcst import matchers as m
 from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
 
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import BackendError, ToolInputError
+from python_refactor_mcp.errors import BackendError, SourceTooDeepError, ToolInputError
 from python_refactor_mcp.models import (
     Position,
     Range,
@@ -23,6 +23,7 @@ from python_refactor_mcp.models import (
     StructuralMatch,
 )
 from python_refactor_mcp.tools.refactoring.helpers import post_apply_diagnostics
+from python_refactor_mcp.util import cst_parse
 from python_refactor_mcp.util.cst_apply import apply_cst_transformer_batch
 from python_refactor_mcp.util.file_filter import python_files
 
@@ -44,6 +45,9 @@ _SIMPLIFIED_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^raise$", re.IGNORECASE), "m.Raise()"),
     (re.compile(r"^yield$", re.IGNORECASE), "m.Yield()"),
 ]
+
+# Files scanned at once; the rest wait on the event loop, where cancellation drops them.
+_SCAN_CONCURRENCY = 8
 
 
 def _translate_simplified_pattern(pattern: str) -> str | None:
@@ -158,7 +162,7 @@ async def structural_search(
 
     def _scan_file(path: Path) -> list[StructuralMatch]:
         source = path.read_text(encoding="utf-8")
-        module = cst.parse_module(source)
+        module = cst_parse.parse_module(source, str(path))
         wrapper = MetadataWrapper(module)
 
         class _Collector(cst.CSTVisitor):
@@ -195,15 +199,21 @@ async def structural_search(
         wrapper.visit(collector)
         return collector.matches
 
+    scan_slots = asyncio.Semaphore(_SCAN_CONCURRENCY)
+
+    async def _scan_in_slot(path: Path) -> list[StructuralMatch]:
+        async with scan_slots:
+            return await asyncio.to_thread(_scan_file, path)
+
     all_results = await asyncio.gather(
-        *[asyncio.to_thread(_scan_file, path) for path in candidate_files],
+        *[_scan_in_slot(path) for path in candidate_files],
         return_exceptions=True,
     )
     files_scanned = sum(1 for r in all_results if isinstance(r, list))
     scan_failures: list[ScanFailure] = []
     for path, result in zip(candidate_files, all_results, strict=True):
         # RecursionError: a parseable but very deep file raises it while being visited.
-        if isinstance(result, (OSError, UnicodeError, cst.ParserSyntaxError, RecursionError)):
+        if isinstance(result, (OSError, UnicodeError, cst.ParserSyntaxError, RecursionError, SourceTooDeepError)):
             scan_failures.append(
                 ScanFailure(
                     file_path=str(path.resolve()),
@@ -284,7 +294,7 @@ class _StructuralReplacer(cst.CSTTransformer):
             )
         rendered = _render_replacement(self._template, extracted)
         try:
-            new_node = cst.parse_expression(rendered)
+            new_node = cst_parse.parse_expression(rendered, "The replacement (parameter: replacement)")
         except cst.ParserSyntaxError as exc:
             raise BackendError(f"replacement '{rendered}' is not a valid expression: {exc}") from exc
         self.count += 1

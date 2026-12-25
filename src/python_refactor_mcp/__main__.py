@@ -12,6 +12,7 @@ from typing import TextIO
 from python_refactor_mcp import __version__
 from python_refactor_mcp.errors import ToolInputError
 from python_refactor_mcp.server import run_server
+from python_refactor_mcp.util import cst_parse
 from python_refactor_mcp.util.shared import require_local_path
 
 _PACKAGE_LOGGER_NAME = "python_refactor_mcp"
@@ -88,6 +89,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Parse CLI arguments and start the MCP server."""
+    if sys.argv[1:] == [cst_parse.FROZEN_PROBE_FLAG]:  # a packaged executable has no ``-m``
+        cst_parse.serve()
+        return
     parser = _build_parser()
     args = parser.parse_args()
 
