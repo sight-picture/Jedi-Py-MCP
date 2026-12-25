@@ -46,6 +46,22 @@ worker_lease_scope: contextvars.ContextVar[WorkerLeaseScope | None] = contextvar
 )
 
 
+# The running worker's "my caller left" flag; set only inside the worker's own context copy.
+_abandoned_flag: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "abandoned_flag", default=None
+)
+
+
+def caller_abandoned() -> bool:
+    """Whether the caller of the running :func:`run_in_thread` work timed out or was cancelled.
+
+    Such a caller has been told the call failed. Work that plans first and writes later
+    checks this before it starts writing. ``False`` outside a worker.
+    """
+    flag = _abandoned_flag.get()
+    return flag is not None and flag.is_set()
+
+
 class _CallerGone(Exception):
     """A queued worker found its caller gone before it started; nobody receives it."""
 
@@ -87,7 +103,8 @@ async def run_in_thread[T](
     keeps its caller-facing message.
 
     The worker is shielded: cancelling the caller or timing out abandons the
-    wait, never the thread. ``timeout`` includes any wait for a free thread. A worker
+    wait, never the thread. ``timeout`` includes any wait for a free thread. Running work
+    can ask :func:`caller_abandoned`. A worker
     still queued when its caller leaves is skipped
     rather than run. See the module docstring for the worker lease.
     """
@@ -99,6 +116,7 @@ async def run_in_thread[T](
         # Only a worker that has not started is skipped; one already running finishes.
         if abandoned.is_set():
             raise _CallerGone(op_name)
+        _abandoned_flag.set(abandoned)
         return fn()
 
     try:

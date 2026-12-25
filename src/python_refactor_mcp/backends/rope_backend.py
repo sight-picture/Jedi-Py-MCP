@@ -54,7 +54,7 @@ from rope.refactor.restructure import Restructure  # type: ignore[import-untyped
 from rope.refactor.topackage import ModuleToPackage  # type: ignore[import-untyped]
 from rope.refactor.usefunction import UseFunction  # type: ignore[import-untyped]
 
-from python_refactor_mcp.backends._threading import run_in_thread
+from python_refactor_mcp.backends._threading import caller_abandoned, run_in_thread
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import RopeError, ToolInputError
 from python_refactor_mcp.models import (
@@ -1310,7 +1310,8 @@ class RopeBackend:
 
         ``correct_edits`` receives rope's planned edits and returns the edits to report
         and, with ``apply``, write. It runs inside the same operation as the planning and
-        the write, so no other write can land between them.
+        the write, so no other write can land between them. Nothing is written when the
+        caller timed out or was cancelled before the write began; a begun write finishes.
 
         .. note::
 
@@ -1379,7 +1380,7 @@ class RopeBackend:
                 _rename_parameter_bodies(changes, pyfunction, renames)
             planned = self._build_result(changes, "Changed function signature", apply=False)
             edits = correct_edits(planned.edits)
-            applied = apply and bool(edits)
+            applied = apply and bool(edits) and not caller_abandoned()
             if applied:
                 self._apply_edits(edits)
             return planned.model_copy(update={

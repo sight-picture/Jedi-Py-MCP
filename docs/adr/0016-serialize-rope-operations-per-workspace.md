@@ -12,7 +12,7 @@ A rope `Project` is not thread-safe. Each rope call ran on the event loop's shar
 
 - Each `RopeBackend` owns one `ThreadPoolExecutor(max_workers=1)`. Every operation that touches the project, the AutoImport cache or the change stack runs there, first in first out. `run_in_thread` takes a required `executor` argument (`None`: the loop's default pool).
 - Policy is **wait**: a later call queues behind the running one. The wait counts against `ROPE_OPERATION_TIMEOUT_SECONDS`. A queued call whose caller has left is skipped, so an abandoned write that had not started is never applied.
-- State is read inside the operation, not when it is requested. `change_signature` plans, corrects and writes in one operation, so no other write lands between its preview and its full-file apply.
+- State is read inside the operation, not when it is requested. `change_signature` plans, corrects and writes in one operation, so no other write lands between its preview and its full-file apply. It writes nothing when its caller timed out or was cancelled before the write began (`caller_abandoned`); a begun write finishes.
 - `close()` marks the backend closed, queues the close on the operation thread and returns. New and still-queued operations raise `RopeError`. The running one finishes first. A failed close is logged.
 - `shutdown_all` still does not wait for holders (ADR 0010). The deferred close needs no event loop, so it runs even when the loop is gone; interpreter exit joins the operation thread.
 

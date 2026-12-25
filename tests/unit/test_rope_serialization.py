@@ -16,6 +16,7 @@ import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -24,7 +25,7 @@ from rope.base.project import Project  # type: ignore[import-untyped]
 from python_refactor_mcp.backends import rope_backend as rope_backend_module
 from python_refactor_mcp.backends.rope_backend import RopeBackend
 from python_refactor_mcp.errors import RopeError, ToolInputError
-from python_refactor_mcp.models import SignatureOperation
+from python_refactor_mcp.models import SignatureOperation, TextEdit
 from python_refactor_mcp.tools import refactoring
 from python_refactor_mcp.tools.refactoring import signature as signature_module
 from tests.helpers import make_config
@@ -78,6 +79,24 @@ def _backend(tmp_path: Path) -> tuple[RopeBackend, str]:
     return backend, str(module)
 
 
+def _start_before_timeout(
+    monkeypatch: pytest.MonkeyPatch, backend: RopeBackend, entered: threading.Event
+) -> None:
+    """Hold dispatch until the worker is inside the call, so no timeout can expire while it is queued.
+
+    The caller's timeout starts only after ``submit`` returns. Undo ``monkeypatch`` after
+    the first dispatch.
+    """
+    submit = backend._executor.submit
+
+    def submit_and_wait(*args: Any) -> Any:
+        future = submit(*args)
+        assert entered.wait(10)
+        return future
+
+    monkeypatch.setattr(backend._executor, "submit", submit_and_wait)
+
+
 @pytest.fixture
 def gate(monkeypatch: pytest.MonkeyPatch) -> _Gate:
     held = _Gate()
@@ -101,14 +120,16 @@ def closes(monkeypatch: pytest.MonkeyPatch, gate: _Gate) -> list[tuple[str, ...]
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])
 async def test_next_call_waits_for_an_abandoned_worker(
-    tmp_path: Path, gate: _Gate, how: str
+    tmp_path: Path, gate: _Gate, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     """Guards: a caller that left does not free the project for the next call."""
     backend, module = _backend(tmp_path)
     try:
         backend._timeout = 0.05 if how == "timeout" else 30.0
-        first = asyncio.ensure_future(backend.find_errors(module))
-        await _until(gate.entered.is_set)
+        with monkeypatch.context() as patch:
+            _start_before_timeout(patch, backend, gate.entered)
+            first = asyncio.ensure_future(backend.find_errors(module))
+            await _until(gate.entered.is_set)
         if how == "cancel":
             first.cancel()
         with pytest.raises(asyncio.CancelledError if how == "cancel" else RopeError):
@@ -267,6 +288,41 @@ async def test_change_signature_preview_and_apply_are_one_operation(
     content = Path(module).read_text(encoding="utf-8")
     assert content.startswith("Y = 1\n")
     assert "def f(a, z):\n    return z\n" in content
+    backend.close()
+
+
+@pytest.mark.parametrize("how", ["timeout", "cancel"])
+async def test_signature_change_abandoned_while_planning_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Guards: a caller told its change_signature failed never finds it applied afterwards."""
+    backend, module = _backend(tmp_path)
+    planning, release = threading.Event(), threading.Event()
+
+    def held(edits: list[TextEdit]) -> list[TextEdit]:
+        planning.set()
+        release.wait(10)
+        return edits
+
+    operations = [SignatureOperation(op="rename", index=1, new_name="z")]
+    try:
+        backend._timeout = 0.05 if how == "timeout" else 30.0
+        with monkeypatch.context() as patch:
+            _start_before_timeout(patch, backend, planning)
+            change = asyncio.ensure_future(
+                backend.change_signature(module, 3, 4, operations, apply=True, correct_edits=held)
+            )
+            await _until(planning.is_set)
+        if how == "cancel":
+            change.cancel()
+        with pytest.raises(asyncio.CancelledError if how == "cancel" else RopeError):
+            await change
+    finally:
+        release.set()
+    backend._timeout = 30.0
+    await backend.get_history()  # FIFO: the abandoned operation has finished
+
+    assert Path(module).read_text(encoding="utf-8") == _SOURCE
     backend.close()
 
 
