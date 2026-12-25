@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,298 @@ async def test_begin_change_stack_rejects_nested_stack(tmp_path: Path) -> None:
         await backend.begin_change_stack()
 
     await backend.rollback_change_stack()
+
+
+_SRC = b"value = 1\nprint(value)\n"
+_Step = Callable[[RopeBackend, Path], Awaitable[object]]
+
+
+def _project(tmp_path: Path, files: dict[str, bytes]) -> RopeBackend:
+    for name, data in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return _backend(tmp_path)
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file below *root* by its on-disk (case-preserving) relative name, rope and cache folders apart."""
+    skip = {".ropeproject", "__pycache__"}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and not skip & set(path.parts)
+    }
+
+
+def _append(path: Path, line: bytes) -> None:
+    path.write_bytes(path.read_bytes() + line)
+
+
+async def _rename_value(backend: RopeBackend, root: Path, new_name: str = "count") -> None:
+    await backend.rename(str(root / "a.py"), 0, 0, new_name, apply=True)
+
+
+def _rename_step(path: Path, new_name: str, line: int = 0) -> tuple[str, dict[str, object]]:
+    return ("rename_symbol", {"file_path": str(path), "line": line, "character": 0, "new_name": new_name})
+
+
+@pytest.mark.asyncio
+async def test_commit_keeps_a_write_made_after_a_stacked_change(tmp_path: Path) -> None:
+    """Commit records the stack and never writes: a later write to a touched file survives."""
+    backend = _project(tmp_path, {"a.py": _SRC})
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path)
+    _append(tmp_path / "a.py", b"# outside\n")
+
+    result = await backend.commit_change_stack()
+
+    assert (tmp_path / "a.py").read_bytes().splitlines() == [b"count = 1", b"print(count)", b"# outside"]
+    assert [edit.new_text for edit in result.edits] == ["count = 1\nprint(count)\n"]
+
+
+@pytest.mark.asyncio
+async def test_commit_reports_a_file_moved_and_edited_in_the_stack(tmp_path: Path) -> None:
+    backend = _project(tmp_path, {"mod.py": _SRC})
+    await backend.begin_change_stack()
+    await backend.module_to_package(str(tmp_path / "mod.py"), apply=True)
+    moved = tmp_path / "mod" / "__init__.py"
+    await backend.rename(str(moved), 0, 0, "count", apply=True)
+
+    result = await backend.commit_change_stack()
+
+    assert [Path(edit.file_path) for edit in result.edits] == [moved.resolve()]
+    assert result.files_affected == [str(moved.resolve())]
+
+
+@pytest.mark.asyncio
+async def test_undo_stops_at_the_start_of_the_stack(tmp_path: Path) -> None:
+    """Undo cannot consume history from before the stack, so rollback leaves a committed stack alone."""
+    backend = _project(tmp_path, {"a.py": _SRC, "b.py": b"other = 1\n"})
+    await backend.begin_change_stack()
+    await backend.rename(str(tmp_path / "b.py"), 0, 0, "kept", apply=True)
+    await backend.commit_change_stack()
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path)
+
+    with pytest.raises(ToolInputError, match="change stack is active"):
+        await backend.undo(2)
+    await backend.undo()
+    with pytest.raises(ToolInputError, match="change stack is active"):
+        await backend.undo()
+    await backend.rollback_change_stack()
+
+    assert _tree(tmp_path) == {"a.py": _SRC, "b.py": b"kept = 1\n"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish", "expected"),
+    [
+        ("commit_change_stack", {"a.py": b"count = 1\nprint(count)\n", "b.py": b"tx = 1\n"}),
+        ("rollback_change_stack", {"a.py": _SRC, "b.py": b"other = 1\n"}),
+    ],
+)
+async def test_transaction_inside_a_stack_follows_the_stack(
+    tmp_path: Path, finish: str, expected: dict[str, bytes]
+) -> None:
+    backend = _project(tmp_path, {"a.py": _SRC, "b.py": b"other = 1\n"})
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path)
+    await backend.apply_transaction([_rename_step(tmp_path / "b.py", "tx")])
+
+    await getattr(backend, finish)()
+
+    assert _tree(tmp_path) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["commit_change_stack", "rollback_change_stack"])
+async def test_stack_longer_than_the_history_limit(tmp_path: Path, finish: str) -> None:
+    """rope keeps 32 history entries; a longer stack must still commit or roll back whole."""
+    backend = _project(tmp_path, {"a.py": _SRC})
+    await backend.begin_change_stack()
+    for index in range(40):
+        await _rename_value(backend, tmp_path, f"v{index}")
+
+    await getattr(backend, finish)()
+
+    if finish == "commit_change_stack":
+        assert _tree(tmp_path) == {"a.py": b"v39 = 1\nprint(v39)\n"}
+        await backend.undo()
+    assert _tree(tmp_path) == {"a.py": _SRC}
+
+
+@pytest.mark.asyncio
+async def test_transaction_abort_beyond_the_history_limit(tmp_path: Path) -> None:
+    source = "".join(f"n{index} = {index}\n" for index in range(40)).encode()
+    backend = _project(tmp_path, {"a.py": source})
+    steps = [_rename_step(tmp_path / "a.py", f"m{index}", index) for index in range(36)]
+
+    outcome = await backend.apply_transaction([*steps, _rename_step(tmp_path / "a.py", "x", 99)])
+
+    assert (outcome["committed"], outcome["failed_index"]) == (False, 36)
+    assert _tree(tmp_path) == {"a.py": source}
+
+
+@pytest.mark.asyncio
+async def test_apply_that_changes_nothing_does_not_widen_rollback(tmp_path: Path) -> None:
+    backend = _project(tmp_path, {"a.py": _SRC, "b.py": b"other = 1\n"})
+    await backend.begin_change_stack()
+    await backend.rename(str(tmp_path / "b.py"), 0, 0, "kept", apply=True)
+    await backend.commit_change_stack()
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path, "value")
+
+    await backend.rollback_change_stack()
+
+    assert _tree(tmp_path) == {"a.py": _SRC, "b.py": b"kept = 1\n"}
+
+
+@pytest.mark.asyncio
+async def test_rollback_refuses_to_overwrite_an_outside_edit(tmp_path: Path) -> None:
+    backend = _project(tmp_path, {"a.py": _SRC, "b.py": b"other = 1\n"})
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path)
+    await backend.rename(str(tmp_path / "b.py"), 0, 0, "two", apply=True)
+    _append(tmp_path / "a.py", b"# outside\n")
+    edited = _tree(tmp_path)
+
+    with pytest.raises(ToolInputError, match=r"a\.py; nothing was reverted"):
+        await backend.rollback_change_stack()
+
+    assert _tree(tmp_path) == edited
+    await backend.commit_change_stack()
+    assert _tree(tmp_path) == edited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revert", ["rollback", "undo_two", "commit_then_undo"])
+async def test_outside_edit_between_recorded_changes_survives(tmp_path: Path, revert: str) -> None:
+    """The last recorded text matches the disk, but an earlier entry would still restore over the edit."""
+    backend = _project(tmp_path, {"a.py": _SRC})
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path, "v2")
+    _append(tmp_path / "a.py", b"OUTSIDE = 1\n")
+    await _rename_value(backend, tmp_path, "v3")
+    edited = _tree(tmp_path)
+    if revert == "commit_then_undo":
+        await backend.commit_change_stack()
+
+    with pytest.raises(ToolInputError, match="nothing was reverted"):
+        if revert == "rollback":
+            await backend.rollback_change_stack()
+        else:
+            await backend.undo(2 if revert == "undo_two" else 1)
+
+    assert _tree(tmp_path) == edited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outside", ["mod/__init__.py", "mod.py"])
+async def test_undo_refuses_to_overwrite_an_outside_write(tmp_path: Path, outside: str) -> None:
+    """Without a stack: an edit to a recorded file, or a new file at a moved-from path, stops undo."""
+    backend = _project(tmp_path, {"mod.py": _SRC})
+    await backend.module_to_package(str(tmp_path / "mod.py"), apply=True)
+    (tmp_path / outside).write_bytes(b"mine = 1\n")
+    edited = _tree(tmp_path)
+
+    with pytest.raises(ToolInputError, match="nothing was reverted"):
+        await backend.undo()
+
+    assert _tree(tmp_path) == edited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revert", ["rollback_change_stack", "undo"])
+async def test_revert_refuses_to_delete_an_unrecorded_file(tmp_path: Path, revert: str) -> None:
+    """Undoing a created folder removes its whole tree, so a file added there since stops it."""
+    backend = _project(tmp_path, {"mod.py": _SRC})
+    if revert == "rollback_change_stack":
+        await backend.begin_change_stack()
+    await backend.module_to_package(str(tmp_path / "mod.py"), apply=True)
+    (tmp_path / "mod" / "__pycache__").mkdir()
+    (tmp_path / "mod" / "__pycache__" / "x.cpython-314.pyc").write_bytes(b"")
+    added = tmp_path / "mod" / "new.py"
+    added.write_bytes(b"z = 1\n")
+    edited = _tree(tmp_path)
+
+    with pytest.raises(ToolInputError, match=r"new\.py; nothing was reverted"):
+        await getattr(backend, revert)()
+    assert _tree(tmp_path) == edited
+
+    added.unlink()
+    await getattr(backend, revert)()
+    assert _tree(tmp_path) == {"mod.py": _SRC}
+
+
+async def _move_then_rename(backend: RopeBackend, root: Path) -> None:
+    await backend.module_to_package(str(root / "mod.py"), apply=True)
+    await backend.rename(str(root / "mod" / "__init__.py"), 0, 0, "count", apply=True)
+
+
+async def _transaction_then_rename(backend: RopeBackend, root: Path) -> None:
+    await backend.apply_transaction([_rename_step(root / "mod.py", "first")])
+    await backend.rename(str(root / "mod.py"), 1, 0, "second", apply=True)
+
+
+async def _case_only_module_rename(backend: RopeBackend, root: Path) -> None:
+    await backend.rename(str(root / "use.py"), 0, 7, "mod", apply=True)
+
+
+async def _module_rename_and_back(backend: RopeBackend, root: Path) -> None:
+    await backend.rename(str(root / "use.py"), 0, 7, "other", apply=True)
+    await backend.rename(str(root / "use.py"), 0, 7, "Mod", apply=True)
+    await backend.rename(str(root / "Mod.py"), 0, 0, "renamed", apply=True)
+
+
+async def _create_on_a_vacated_path(backend: RopeBackend, root: Path) -> None:
+    await backend.rename(str(root / "use.py"), 0, 7, "other", apply=True)
+    await backend.generate_code(str(root / "gap.py"), 0, 0, "module", apply=True)
+
+
+_IMPORTED = {"Mod.py": b"x = 1\n", "use.py": b"import Mod\nprint(Mod.x)\n"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "steps"),
+    [
+        pytest.param({"mod.py": _SRC}, _move_then_rename, id="move-then-rename"),
+        pytest.param({"mod.py": b"value = 1\r\nother = 2\n"}, _transaction_then_rename, id="transaction-then-rename"),
+        pytest.param(_IMPORTED, _case_only_module_rename, id="case-only-rename"),
+        pytest.param(_IMPORTED, _module_rename_and_back, id="rename-and-back"),
+        pytest.param({**_IMPORTED, "gap.py": b"Mod\n"}, _create_on_a_vacated_path, id="create-on-vacated-path"),
+    ],
+)
+async def test_rollback_restores_the_tree(tmp_path: Path, files: dict[str, bytes], steps: _Step) -> None:
+    backend = _project(tmp_path, files)
+    before = _tree(tmp_path)
+    await backend.begin_change_stack()
+    await steps(backend, tmp_path)
+    assert _tree(tmp_path) != before
+
+    await backend.rollback_change_stack()
+
+    after = _tree(tmp_path)
+    if steps is _transaction_then_rename:
+        # The transaction reaches the file first, so only rope's newline style is restored.
+        after = {name: data.replace(b"\r\n", b"\n") for name, data in after.items()}
+        before = {name: data.replace(b"\r\n", b"\n") for name, data in before.items()}
+    assert after == before
+
+
+@pytest.mark.asyncio
+async def test_rollback_leaves_nothing_to_redo(tmp_path: Path) -> None:
+    """A redo left by an undo inside the stack would bring rolled-back work back."""
+    backend = _project(tmp_path, {"a.py": _SRC})
+    await backend.begin_change_stack()
+    await _rename_value(backend, tmp_path, "first")
+    await _rename_value(backend, tmp_path, "second")
+    await backend.undo()
+    await backend.rollback_change_stack()
+
+    with pytest.raises(ToolInputError, match="nothing to redo"):
+        await backend.redo()
+
+    assert _tree(tmp_path) == {"a.py": _SRC}

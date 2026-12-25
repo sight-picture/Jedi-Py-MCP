@@ -1656,7 +1656,7 @@ async def restart_server(ctx: Context, root_path: WorkspaceRootPath = None) -> s
 
 
 async def undo_refactoring(ctx: Context, count: HistoryCount = 1, root_path: WorkspaceRootPath = None) -> RefactorResult:
-    """Undo the last refactoring operations. Uses Rope history. Acts immediately — no preview; there is no apply parameter. Related: redo_refactoring, get_refactoring_history."""
+    """Undo the last refactoring operations. Uses Rope history. Refused, writing nothing, when a file it would rewrite or remove changed outside the recorded operations, and, while a change stack is open, past the start of the stack. Acts immediately — no preview; there is no apply parameter. Related: redo_refactoring, get_refactoring_history."""
     app = get_current_backends()
     result = await app.rope.undo(count)
     _LOGGER.debug("undo_refactoring count=%s", count)
@@ -1680,7 +1680,7 @@ async def get_refactoring_history(ctx: Context, root_path: WorkspaceRootPath = N
 
 
 async def begin_change_stack(ctx: Context, root_path: WorkspaceRootPath = None) -> str:
-    """Start an atomic change stack for chaining multiple refactorings. All changes are applied together on commit. Related: commit_change_stack, rollback_change_stack."""
+    """Start a change stack for chaining multiple refactorings. Each refactoring still writes its files at once; the stack lets them be kept as one undo step or reverted together. Related: commit_change_stack, rollback_change_stack."""
     app = get_current_backends()
     result = await app.rope.begin_change_stack()
     _LOGGER.debug("begin_change_stack: %s", result)
@@ -1688,7 +1688,7 @@ async def begin_change_stack(ctx: Context, root_path: WorkspaceRootPath = None) 
 
 
 async def commit_change_stack(ctx: Context, root_path: WorkspaceRootPath = None) -> RefactorResult:
-    """Commit and apply the current change stack atomically. Acts immediately — no preview; there is no apply parameter. Related: begin_change_stack, rollback_change_stack."""
+    """Keep the current change stack and record it as one undo step. Writes no file. Acts immediately — no preview; there is no apply parameter. Related: begin_change_stack, rollback_change_stack."""
     app = get_current_backends()
     result = await app.rope.commit_change_stack()
     _LOGGER.debug("commit_change_stack: applied=%s", result.applied)
@@ -1696,7 +1696,7 @@ async def commit_change_stack(ctx: Context, root_path: WorkspaceRootPath = None)
 
 
 async def rollback_change_stack(ctx: Context, root_path: WorkspaceRootPath = None) -> str:
-    """Discard the current change stack without applying. Related: begin_change_stack, commit_change_stack."""
+    """Revert every change recorded since begin_change_stack. Refused, reverting nothing and leaving the stack open, when a file or folder involved changed outside the recorded operations; commit_change_stack keeps the current files. Clears the redo history. Acts immediately — no preview; there is no apply parameter. Related: begin_change_stack, commit_change_stack."""
     app = get_current_backends()
     result = await app.rope.rollback_change_stack()
     _LOGGER.debug("rollback_change_stack: %s", result)
