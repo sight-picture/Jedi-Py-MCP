@@ -1,6 +1,6 @@
 # jedi-overlapping-workers — Jedi calls can run concurrently on process-wide state
 
-**row:** `jedi-overlapping-workers` · **pri:** `Medium` · **size:** `M` · **verified:** `a9f1e6696cf35d805a32ad88ebe78ce671791f6c` · **deps:** `rope-timeout-zombie-concurrent-calls`
+**row:** `jedi-overlapping-workers` · **pri:** `Medium` · **size:** `M` · **verified:** `a9f1e6696cf35d805a32ad88ebe78ce671791f6c`
 
 ## Anchors
 
