@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Literal
+
 from python_refactor_mcp.models import (
     CallHierarchyItem,
     Diagnostic,
@@ -118,13 +121,32 @@ def model_position(value: JSONDict) -> Position:
     )
 
 
-def model_range(value: JSONDict) -> Range:
-    """Convert an LSP range dict into a Range model."""
+def _lsp_position_fields(value: object) -> object:
+    """Project dicts onto model fields and pass other values through to validation."""
+    if not isinstance(value, dict):
+        return value
+    return {"line": value.get("line"), "character": value.get("character")}
+
+
+def model_range(value: Mapping[str, object], *, missing: Literal["reject", "zero"]) -> Range:
+    """Convert an LSP range using the caller's missing-field policy.
+
+    "reject" validates the projected range and coordinates with Pydantic.
+    "zero" returns the origin range if either endpoint is absent or not a dict.
+    With two endpoint dicts, it defaults absent or nonnumeric coordinates to zero.
+    """
     start = value.get("start")
     end = value.get("end")
-    if not isinstance(start, dict) or not isinstance(end, dict):
-        return Range(start=Position(line=0, character=0), end=Position(line=0, character=0))
-    return Range(start=model_position(start), end=model_position(end))
+    if missing == "zero":
+        if not isinstance(start, dict) or not isinstance(end, dict):
+            start = {}
+            end = {}
+        start = model_position(start)
+        end = model_position(end)
+    else:
+        start = _lsp_position_fields(start)
+        end = _lsp_position_fields(end)
+    return Range.model_validate({"start": start, "end": end})
 
 
 # ── Severity mapping ─────────────────────────────────────────────────────
@@ -201,14 +223,14 @@ def definition_entry_to_locations(entry: JSONDict) -> list[Location]:
         uri_value = entry.get("uri")
         range_value = entry.get("range")
         if isinstance(uri_value, str) and isinstance(range_value, dict):
-            return [Location(file_path=uri_to_path(uri_value), range=model_range(range_value))]
+            return [Location(file_path=uri_to_path(uri_value), range=model_range(range_value, missing="zero"))]
 
     target_uri = entry.get("targetUri")
     target_range = entry.get("targetSelectionRange")
     if not isinstance(target_range, dict):
         target_range = entry.get("targetRange")
     if isinstance(target_uri, str) and isinstance(target_range, dict):
-        return [Location(file_path=uri_to_path(target_uri), range=model_range(target_range))]
+        return [Location(file_path=uri_to_path(target_uri), range=model_range(target_range, missing="zero"))]
 
     return []
 
@@ -223,10 +245,7 @@ def call_hierarchy_item_to_model(item: JSONDict) -> CallHierarchyItem:
     if not isinstance(range_value, dict):
         range_value = item.get("range")
 
-    mr = model_range(range_value) if isinstance(range_value, dict) else Range(
-        start=Position(line=0, character=0),
-        end=Position(line=0, character=0),
-    )
+    mr = model_range(range_value if isinstance(range_value, dict) else {}, missing="zero")
 
     kind_number = as_int(item.get("kind"), 13)
     return CallHierarchyItem(
@@ -274,10 +293,7 @@ def type_hierarchy_item_to_model(item: JSONDict) -> TypeHierarchyItem:
     range_value = item.get("selectionRange")
     if not isinstance(range_value, dict):
         range_value = item.get("range")
-    mr = model_range(range_value) if isinstance(range_value, dict) else Range(
-        start=Position(line=0, character=0),
-        end=Position(line=0, character=0),
-    )
+    mr = model_range(range_value if isinstance(range_value, dict) else {}, missing="zero")
     kind_number = as_int(item.get("kind"), 5)
     return TypeHierarchyItem(
         name=as_str(item.get("name"), ""),
@@ -345,7 +361,7 @@ def convert_diagnostics(file_path: str, items: list[JSONValue]) -> list[Diagnost
         converted.append(
             Diagnostic(
                 file_path=file_path,
-                range=model_range(range_value),
+                range=model_range(range_value, missing="reject"),
                 severity=severity_to_string(severity_value if type(severity_value) is int else 3),
                 message=message_value,
                 code=code,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -13,7 +13,7 @@ from python_refactor_mcp.errors import PyrightError, ToolInputError
 from python_refactor_mcp.models import Diagnostic, ImportSuggestion, Location, Position, Range, SymbolInfo
 from python_refactor_mcp.tools import search
 from python_refactor_mcp.tools.search._helpers import resolve_target_files
-from python_refactor_mcp.util.file_filter import is_test_file
+from python_refactor_mcp.util.file_filter import is_test_file, resolve_test_filter_root
 from tests.helpers import make_config as _config
 from tests.helpers import many_returning
 
@@ -551,22 +551,56 @@ def _relative_names(root: Path, files: list[Path]) -> set[str]:
 )
 def test_is_test_file_uses_root_relative_directories(tmp_path: Path, relative: str, expected: bool) -> None:
     """Directory components below the root named tests/test mark a module as a test file."""
-    assert is_test_file(tmp_path / relative, tmp_path) is expected
+    assert is_test_file(tmp_path / relative, resolved_root=tmp_path.resolve()) is expected
 
 
 def test_is_test_file_without_root_or_outside_root_uses_filename_rule_only(tmp_path: Path) -> None:
     """No root, or a path outside the root, never applies the directory rule."""
-    assert is_test_file(tmp_path / "tests" / "fixtures" / "models.py") is False
-    assert is_test_file(tmp_path / "tests" / "test_a.py") is True
+    assert is_test_file(tmp_path / "tests" / "fixtures" / "models.py", resolved_root=None) is False
+    assert is_test_file(tmp_path / "tests" / "test_a.py", resolved_root=None) is True
     other = tmp_path / "elsewhere"
-    assert is_test_file(tmp_path / "tests" / "fixtures" / "models.py", other) is False
+    assert is_test_file(tmp_path / "tests" / "fixtures" / "models.py", resolved_root=other.resolve()) is False
 
 
 def test_is_test_file_directory_case_follows_platform_normcase(tmp_path: Path) -> None:
     """Windows compares directory names case-insensitively; POSIX is exact."""
     expected = os.path.normcase("Tests") == os.path.normcase("tests")
-    assert is_test_file(tmp_path / "Tests" / "helpers.py", tmp_path) is expected
-    assert is_test_file(tmp_path / "tests" / "helpers.py", tmp_path) is True
+    resolved_root = tmp_path.resolve()
+    assert is_test_file(tmp_path / "Tests" / "helpers.py", resolved_root=resolved_root) is expected
+    assert is_test_file(tmp_path / "tests" / "helpers.py", resolved_root=resolved_root) is True
+
+
+@pytest.mark.parametrize("error_type", [OSError, ValueError])
+def test_resolve_target_files_falls_back_to_filenames_when_root_cannot_resolve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception],
+) -> None:
+    _touch(tmp_path, "src/models.py", "tests/helpers.py", "tests/test_x.py")
+    config = _config(tmp_path)
+    original_resolve = type(tmp_path).resolve
+
+    def resolve(path: Path, strict: bool = False) -> Path:
+        if path == config.workspace_root:
+            raise error_type("root resolution failed")
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(type(tmp_path), "resolve", resolve)
+    result = resolve_target_files(None, None, None, config, exclude_test_files=True)
+
+    assert result.files == [tmp_path / "src/models.py", tmp_path / "tests/helpers.py"]
+    assert result.failures == []
+
+
+@pytest.mark.parametrize("error_type", [OSError, ValueError])
+def test_is_test_file_preserves_filename_priority_when_candidate_cannot_resolve(
+    tmp_path: Path, error_type: type[Exception],
+) -> None:
+    resolved_root = resolve_test_filter_root(tmp_path)
+    assert resolved_root is not None
+    inside_tests = tmp_path / "tests"
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=error_type) as resolve:
+        assert is_test_file(inside_tests / "test_example.py", resolved_root=resolved_root) is True
+        assert is_test_file(inside_tests / "helper.py", resolved_root=resolved_root) is False
+        resolve.assert_called_once_with(inside_tests / "helper.py")
 
 
 def test_resolve_target_files_excludes_non_test_named_modules_under_tests_dirs(tmp_path: Path) -> None:
@@ -580,8 +614,13 @@ def test_resolve_target_files_excludes_non_test_named_modules_under_tests_dirs(t
         "test/util.py",
     )
 
-    excluded = resolve_target_files(None, None, None, _config(tmp_path), exclude_test_files=True)
-    included = resolve_target_files(None, None, None, _config(tmp_path), exclude_test_files=False)
+    config = _config(tmp_path)
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=type(tmp_path).resolve) as resolve:
+        excluded = resolve_target_files(None, None, None, config, exclude_test_files=True)
+        excluded_root_resolves = resolve.call_args_list.count(call(config.workspace_root))
+        resolve.reset_mock()
+        included = resolve_target_files(None, None, None, config, exclude_test_files=False)
+        included_root_resolves = resolve.call_args_list.count(call(config.workspace_root))
 
     assert _relative_names(tmp_path, excluded.files) == {"src/models.py"}
     assert _relative_names(tmp_path, included.files) == {
@@ -591,6 +630,8 @@ def test_resolve_target_files_excludes_non_test_named_modules_under_tests_dirs(t
         "tests/fixtures/models.py",
         "test/util.py",
     }
+    assert excluded_root_resolves == 1
+    assert included_root_resolves == 0
 
 
 def test_resolve_target_files_workspace_inside_tests_directory_is_not_wholly_excluded(tmp_path: Path) -> None:
@@ -612,8 +653,12 @@ def test_resolve_target_files_applies_directory_rule_to_explicit_paths(tmp_path:
 
     assert resolve_target_files(str(fixture), None, None, config, exclude_test_files=True).files == []
     assert resolve_target_files(str(fixture), None, None, config, exclude_test_files=False).files == [fixture.resolve()]
-    both = resolve_target_files(None, [str(fixture), str(source)], None, config, exclude_test_files=True)
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=type(tmp_path).resolve) as resolve:
+        both = resolve_target_files(None, [str(fixture), str(source)], None, config, exclude_test_files=True)
+        root_resolves = resolve.call_args_list.count(call(config.workspace_root))
+
     assert both.files == [source.resolve()]
+    assert root_resolves == 1
 
 
 def test_resolve_target_files_directory_override_is_the_relative_root(tmp_path: Path) -> None:
@@ -621,9 +666,16 @@ def test_resolve_target_files_directory_override_is_the_relative_root(tmp_path: 
     inner = tmp_path / "tests" / "proj"
     _touch(inner, "src/models.py", "tests/fix.py")
 
-    result = resolve_target_files(None, None, str(inner), _config(tmp_path), exclude_test_files=True)
+    config = _config(tmp_path)
+    resolved_inner = inner.resolve()
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=type(tmp_path).resolve) as resolve:
+        result = resolve_target_files(None, None, str(inner), config, exclude_test_files=True)
+        root_resolves = sum(
+            invocation in (call(inner), call(resolved_inner)) for invocation in resolve.call_args_list
+        )
 
     assert _relative_names(inner, result.files) == {"src/models.py"}
+    assert root_resolves == 1
 
 
 @pytest.mark.asyncio

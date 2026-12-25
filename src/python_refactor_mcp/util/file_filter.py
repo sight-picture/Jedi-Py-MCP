@@ -103,24 +103,31 @@ def python_files(
 TEST_DIRECTORY_NAMES: frozenset[str] = frozenset({"tests", "test"})
 
 
-def is_test_file(path: Path, root: Path | None = None) -> bool:
+def resolve_test_filter_root(root: Path) -> Path | None:
+    """Resolve the test-filter root once for a scan, falling back to filename-only checks."""
+    try:
+        return root.resolve()
+    except (ValueError, OSError):
+        return None
+
+
+def is_test_file(path: Path, *, resolved_root: Path | None) -> bool:
     """Return whether *path* is a test module.
 
     A module is a test file when its name is ``test_*``, ``*_test.py`` or
-    ``conftest.py``, or when any directory between *root* and the file is named
-    ``tests`` or ``test`` (compared with ``os.path.normcase``, so case-insensitive
-    on Windows only). Only components below *root* count: a workspace that itself
-    lives under a ``tests`` directory is not wholly a test tree. Only the filename
-    rule applies when *root* is ``None``, when *path* is outside *root* (including
-    a symlink that resolves outside it), or when it cannot be resolved.
+    ``conftest.py``, or when any directory between *resolved_root* and the file
+    is named ``tests`` or ``test`` (compared with ``os.path.normcase``, so
+    case-insensitive on Windows only). Only components below *resolved_root*
+    count. The filename rule applies on its own when *resolved_root* is
+    ``None``, when *path* resolves outside it, or when *path* cannot be resolved.
     """
     name = path.name
     if name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py":
         return True
-    if root is None:
+    if resolved_root is None:
         return False
     try:
-        relative_parent = path.resolve().relative_to(root.resolve()).parent
+        relative_parent = path.resolve().relative_to(resolved_root).parent
     except (ValueError, OSError):
         return False
     return any(os.path.normcase(part) in TEST_DIRECTORY_NAMES for part in relative_parent.parts)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -35,22 +35,30 @@ def _pyright(root: Path = Path("/repo")) -> AsyncMock:
 async def test_test_impact_select_classifies_callers_by_workspace_relative_test_paths(tmp_path: Path) -> None:
     """latest.py is not a test; a tests/ module is; an ancestor tests/ dir of the workspace is ignored."""
     workspace = tmp_path / "tests" / "proj"
-    root = _item("target", str(workspace / "mod.py"), 1)
+    source = str(workspace / "mod.py")
+    roots = [_item("target", source, 1), _item("other_target", source, 3)]
     callers = [
         _item("uses_latest", str(workspace / "latest.py"), 1),
         _item("uses_src", str(workspace / "src" / "user.py"), 1),
         _item("helper_caller", str(workspace / "tests" / "helpers.py"), 1),
     ]
     pyright = _pyright(workspace)
-    pyright.prepare_call_hierarchy.return_value = [root]
-    pyright.get_incoming_calls.side_effect = lambda item: callers if item.name == "target" else []
+    pyright.prepare_call_hierarchy.side_effect = [[root] for root in roots]
+    pyright.get_incoming_calls.side_effect = lambda item: callers if item in roots else []
+    anchors = [SymbolAnchor(file_path=source, line=line, character=0) for line in (1, 3)]
 
-    result = await analysis.test_impact_select(
-        pyright, [SymbolAnchor(file_path=str(workspace / "mod.py"), line=1, character=0)]
-    )
+    with patch.object(type(tmp_path), "resolve", autospec=True, side_effect=type(tmp_path).resolve) as resolve:
+        result = await analysis.test_impact_select(pyright, anchors)
+        root_resolves = resolve.call_args_list.count(call(workspace))
 
-    assert result.entries[0].affected_test_files == [str(workspace / "tests" / "helpers.py")]
+    expected_file = str(workspace / "tests" / "helpers.py")
+    expected_id = f"{expected_file}::helper_caller"
+    assert [(entry.symbol, entry.affected_test_files, entry.pytest_node_ids) for entry in result.entries] == [
+        ("target", [expected_file], [expected_id]),
+        ("other_target", [expected_file], [expected_id]),
+    ]
     assert result.total_affected_tests == 1
+    assert root_resolves == 1
 
 
 @pytest.mark.asyncio

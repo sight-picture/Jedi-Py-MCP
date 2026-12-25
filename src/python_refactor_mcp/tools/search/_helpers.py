@@ -20,7 +20,7 @@ from python_refactor_mcp.models import (
     ScanFailure,
     SymbolInfo,
 )
-from python_refactor_mcp.util.file_filter import is_test_file, python_files, scan_path_kind
+from python_refactor_mcp.util.file_filter import is_test_file, python_files, resolve_test_filter_root, scan_path_kind
 
 DIAGNOSTIC_TAG_UNNECESSARY = 1
 
@@ -163,6 +163,10 @@ def resolve_target_files(
     if file_path is not None and file_paths is not None:
         raise ToolInputError("file_path and file_paths are mutually exclusive (parameters: file_path, file_paths)")
     effective_root = Path(directory).resolve() if directory else config.workspace_root
+    resolved_test_root = None
+    if exclude_test_files:
+        resolved_test_root = effective_root if directory else resolve_test_filter_root(effective_root)
+
     if file_paths is not None:
         requested = [Path(path).resolve() for path in file_paths]
     elif file_path is not None:
@@ -173,14 +177,15 @@ def resolve_target_files(
             return ResolvedTargets(files=[], failures=[failure])
         scan = python_files(effective_root)
         discovered_files = [
-            path for path in scan.files if not exclude_test_files or not is_test_file(path, effective_root)
+            path for path in scan.files
+            if not exclude_test_files or not is_test_file(path, resolved_root=resolved_test_root)
         ]
         return ResolvedTargets(files=discovered_files, failures=scan.failures)
 
     files: list[Path] = []
     failures: list[ScanFailure] = []
     for path in requested:
-        if exclude_test_files and is_test_file(path, effective_root):
+        if exclude_test_files and is_test_file(path, resolved_root=resolved_test_root):
             continue
         failure = _target_failure(path, stat.S_IFREG, "IsADirectoryError")
         if failure is None:

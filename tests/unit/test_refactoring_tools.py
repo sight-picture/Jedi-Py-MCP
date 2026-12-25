@@ -1512,7 +1512,7 @@ def test_workspace_edit_to_text_edits_tolerates_extra_lsp_range_keys(tmp_path: P
     uri = (tmp_path / "mod.py").resolve().as_uri()
     lsp_edit = {
         "range": {
-            "start": {"line": 1, "character": 2, "extra": True},
+            "start": {"line": "1", "character": 2.0, "extra": True},
             "end": {"line": 1, "character": 5},
             "rangeExtra": "x",
         },
@@ -1530,14 +1530,31 @@ def test_workspace_edit_to_text_edits_tolerates_extra_lsp_range_keys(tmp_path: P
     assert edits[0].range == Range(start=Position(line=1, character=2), end=Position(line=1, character=5))
 
 
-def test_workspace_edit_to_text_edits_rejects_range_missing_coordinates(tmp_path: Path) -> None:
-    """A malformed LSP range still fails validation instead of defaulting to zero."""
+@pytest.mark.parametrize("edit_key", ["changes", "documentChanges"])
+@pytest.mark.parametrize(
+    ("bad_range", "error_location"),
+    [
+        ({"start": {"line": 1}, "end": {"line": 1, "character": 5}}, ("start", "character")),
+        ({"end": {"line": 1, "character": 5}}, ("start",)),
+    ],
+    ids=["missing-coordinate", "missing-endpoint"],
+)
+def test_workspace_edit_to_text_edits_rejects_incomplete_ranges(
+    tmp_path: Path, edit_key: str, bad_range: dict[str, object], error_location: tuple[str, ...]
+) -> None:
+    """Incomplete LSP ranges fail validation at the missing field."""
     uri = (tmp_path / "mod.py").resolve().as_uri()
-    bad_range = {"start": {"line": 1}, "end": {"line": 1, "character": 5}}
-    payload = {"changes": {uri: [{"range": bad_range, "newText": ""}]}}
+    lsp_edit = {"range": bad_range, "newText": ""}
+    payload: dict[str, object]
+    if edit_key == "changes":
+        payload = {"changes": {uri: [lsp_edit]}}
+    else:
+        payload = {"documentChanges": [{"textDocument": {"uri": uri}, "edits": [lsp_edit]}]}
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as exc_info:
         workspace_edit_to_text_edits(payload)
+
+    assert [error["loc"] for error in exc_info.value.errors()] == [error_location]
 
 
 @pytest.mark.asyncio

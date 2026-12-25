@@ -20,7 +20,7 @@ from python_refactor_mcp.models import (
     TestImpactResult,
 )
 from python_refactor_mcp.tools.navigation.hierarchy import call_hierarchy, enclosing_class_name
-from python_refactor_mcp.util.file_filter import is_test_file
+from python_refactor_mcp.util.file_filter import is_test_file, resolve_test_filter_root
 
 
 def _node_id(item: CallHierarchyItem) -> str:
@@ -46,6 +46,7 @@ async def test_impact_select(
     all_node_ids: set[str] = set()
     any_truncated = False
 
+    resolved_test_root = resolve_test_filter_root(pyright.workspace_root)
     for anchor in symbols:
         file_path = anchor.file_path
         line = anchor.line
@@ -55,9 +56,9 @@ async def test_impact_select(
             pyright, file_path, line, character, "callers", depth, max_items
         )
 
-        workspace_root = pyright.workspace_root
         test_callers = [
-            caller for caller in result.callers if is_test_file(Path(caller.file_path), workspace_root)
+            caller for caller in result.callers
+            if is_test_file(Path(caller.file_path), resolved_root=resolved_test_root)
         ]
         node_ids = sorted({_node_id(caller) for caller in test_callers})
         affected_files = sorted({caller.file_path for caller in test_callers})

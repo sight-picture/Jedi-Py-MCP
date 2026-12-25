@@ -1,0 +1,1 @@
+- **Maintenance:** Consolidated LSP range conversion and made each caller's missing-field policy explicit.

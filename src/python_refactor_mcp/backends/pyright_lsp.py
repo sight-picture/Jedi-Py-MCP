@@ -148,8 +148,8 @@ def _convert_document_symbol(entry: JSONDict, fallback_path: str) -> SymbolOutli
         name=name,
         kind=SYMBOL_KIND.get(kind_value, "symbol"),
         file_path=resolved_path,
-        range=model_range(range_value),
-        selection_range=model_range(selection_value),
+        range=model_range(range_value, missing="zero"),
+        selection_range=model_range(selection_value, missing="zero"),
         detail=as_str(entry.get("detail"), "") or None,
         container=container if isinstance(container, str) else None,
         children=children,
@@ -1087,7 +1087,7 @@ class PyrightLSPClient:
             locations.append(
                 Location(
                     file_path=uri_to_path(uri_value),
-                    range=model_range(range_value),
+                    range=model_range(range_value, missing="zero"),
                 )
             )
         return locations
@@ -1234,7 +1234,7 @@ class PyrightLSPClient:
             if not entry_file_path or not isinstance(range_value, dict):
                 continue
 
-            entry_range = model_range(range_value)
+            entry_range = model_range(range_value, missing="zero")
             container_name = entry.get("containerName")
             key = (
                 name, entry_file_path, entry_range.start.line,
@@ -1410,7 +1410,7 @@ class PyrightLSPClient:
             while isinstance(current, dict):
                 range_value = current.get("range")
                 if isinstance(range_value, dict):
-                    flattened.append(model_range(range_value))
+                    flattened.append(model_range(range_value, missing="zero"))
                 current = current.get("parent")
             return flattened
 
@@ -1548,7 +1548,7 @@ class PyrightLSPClient:
             if not isinstance(range_value, dict):
                 continue
             kind = DOCUMENT_HIGHLIGHT_KIND.get(as_int(entry.get("kind", 1), 1), "text")
-            highlights.append(DocumentHighlight(range=model_range(range_value), kind=kind))
+            highlights.append(DocumentHighlight(range=model_range(range_value, missing="zero"), kind=kind))
         return highlights
 
     async def prepare_rename(self, file_path: str, line: int, char: int) -> PrepareRenameResult | None:
@@ -1612,7 +1612,7 @@ class PyrightLSPClient:
         if not placeholder:
             try:
                 source_lines = Path(absolute_path).read_text(encoding="utf-8").splitlines()
-                mr = model_range(range_value)
+                mr = model_range(range_value, missing="zero")
                 start_line = mr.start.line
                 if 0 <= start_line < len(source_lines):
                     line_text = source_lines[start_line]
@@ -1630,7 +1630,7 @@ class PyrightLSPClient:
                 # deterministic fallback when the source cannot be decoded/read.
                 placeholder = Path(absolute_path).stem
 
-        return PrepareRenameResult(range=model_range(range_value), placeholder=placeholder)
+        return PrepareRenameResult(range=model_range(range_value, missing="zero"), placeholder=placeholder)
 
     async def get_inlay_hints(
         self,
