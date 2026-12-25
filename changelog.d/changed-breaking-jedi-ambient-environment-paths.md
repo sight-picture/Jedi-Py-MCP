@@ -1,0 +1,1 @@
+- **Changed — BREAKING:** On Windows, Jedi environment listing and implicit environment selection skip UNC and device-namespace values of `VIRTUAL_ENV` and `CONDA_PREFIX` before probing; the other local value or the server's own interpreter is used. Use a local absolute path to select an environment through either variable.

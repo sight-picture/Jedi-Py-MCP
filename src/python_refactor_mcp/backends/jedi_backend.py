@@ -5,9 +5,12 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import jedi  # type: ignore[import-untyped]
+from jedi.api.environment import Environment  # type: ignore[import-untyped]
 
 from python_refactor_mcp.backends._threading import run_in_thread
 from python_refactor_mcp.config import ServerConfig
@@ -29,10 +32,34 @@ from python_refactor_mcp.models import (
     TypeHintResult,
     TypeInfo,
 )
+from python_refactor_mcp.util.shared import is_network_or_device_path
 
 _LOGGER = logging.getLogger(__name__)
 
 _DEFAULT_JEDI_TIMEOUT = 10.0
+
+# The variables Jedi reads to pick an environment, in the order it reads them.
+_AMBIENT_ENVIRONMENT_VARS = ("VIRTUAL_ENV", "CONDA_PREFIX")
+
+
+def _ambient_environment_blocked() -> bool:
+    """Whether an ambient environment variable holds a value Jedi must not see.
+
+    Jedi probes these variables itself, so a UNC or device-namespace value stays
+    off the filesystem only if Jedi's variable lookup is not run at all (ADR 0011).
+    """
+    return any(is_network_or_device_path(os.environ.get(name, "")) for name in _AMBIENT_ENVIRONMENT_VARS)
+
+
+def _local_ambient_environments() -> Iterator[Environment]:
+    """Yield the environments named by the local ambient variables, probing lazily."""
+    for name in _AMBIENT_ENVIRONMENT_VARS:
+        value = os.environ.get(name)
+        if not value or is_network_or_device_path(value):
+            continue
+        # safe=False matches Jedi: the variable is controlled by the operator.
+        with contextlib.suppress(jedi.InvalidPythonEnvironment):
+            yield jedi.create_environment(value, safe=False)
 
 
 def _to_absolute_path(path: str | Path | None) -> str | None:
@@ -97,13 +124,15 @@ class JediBackend:
 
     def initialize(self) -> None:
         """Create a Jedi project for the configured workspace root."""
-        if self._config.venv_path is not None:
-            self._project = jedi.Project(
-                path=str(self._config.workspace_root),
-                environment_path=str(self._config.venv_path),
-            )
-        else:
-            self._project = jedi.Project(path=str(self._config.workspace_root))
+        environment_path = str(self._config.venv_path) if self._config.venv_path is not None else None
+        if environment_path is None and _ambient_environment_blocked():
+            # Jedi's own default would read the blocked variable, so choose here.
+            environment = next(_local_ambient_environments(), None)
+            environment_path = environment.executable if environment is not None else sys.executable
+        self._project = jedi.Project(
+            path=str(self._config.workspace_root),
+            environment_path=environment_path,
+        )
 
     @property
     def is_ready(self) -> bool:
@@ -786,7 +815,10 @@ class JediBackend:
                 # own virtual-environment enumeration from running.
                 _LOGGER.debug("Python sys.prefix environment probe failed", exc_info=True)
 
-            for env in jedi.find_virtualenvs():
+            virtualenvs = (
+                _local_ambient_environments() if _ambient_environment_blocked() else jedi.find_virtualenvs()
+            )
+            for env in virtualenvs:
                 env_path = str(getattr(env, "executable", getattr(env, "path", "")))
                 if not env_path or env_path in seen_paths:
                     continue

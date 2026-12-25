@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import jedi  # type: ignore[import-untyped]
 import pytest
 
 from python_refactor_mcp.backends.jedi_backend import JediBackend
 from python_refactor_mcp.config import ServerConfig
+from python_refactor_mcp.errors import ConfigError
+from python_refactor_mcp.util.shared import is_network_or_device_path
 
 
 @pytest.fixture
@@ -101,3 +110,109 @@ async def test_get_signatures_returns_signature_info(jedi_backend: tuple[JediBac
 
     if signature is not None:
         assert signature.label.startswith("greet")
+
+
+_UNC_ENV = r"\\server\share\venv"
+_DEVICE_ENV = r"\\.\pipe\conda"
+_WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="UNC and device paths are Windows-only")
+
+# (VIRTUAL_ENV, CONDA_PREFIX); "local" becomes a directory under tmp_path.
+_AMBIENT_CASES = [
+    pytest.param((_UNC_ENV, "local"), id="unc-venv-local-conda"),
+    pytest.param(("local", _DEVICE_ENV), id="local-venv-device-conda"),
+    pytest.param((_UNC_ENV, None), id="unc-venv-only"),
+    pytest.param((None, _UNC_ENV), id="unc-conda-only"),
+]
+
+
+def _interpreter_in(environment: str) -> str:
+    """Return the interpreter the fake Jedi environment reports for *environment*."""
+    return environment if environment.endswith(".exe") else os.path.join(environment, "Scripts", "python.exe")
+
+
+@dataclass
+class _AmbientSetup:
+    """An uninitialized backend plus what the ambient-environment fakes observed."""
+
+    backend: JediBackend
+    local_interpreters: list[str]
+    blocked_probes: list[str]
+
+
+@pytest.fixture
+def ambient_setup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request: pytest.FixtureRequest
+) -> Iterator[_AmbientSetup]:
+    """Set both ambient variables and record filesystem probes of blocked values.
+
+    Blocked values are answered without delegating, and Jedi environment creation is
+    faked, so no case can reach a real share or device.
+    """
+    blocked_probes: list[str] = []
+    local_interpreters: list[str] = []
+    for name, value in zip(("VIRTUAL_ENV", "CONDA_PREFIX"), request.param, strict=True):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+            continue
+        if value == "local":
+            value = str(tmp_path / name.lower())
+            local_interpreters.append(_interpreter_in(value))
+        monkeypatch.setenv(name, value)
+
+    def recording(real: Callable[..., Any], blocked_answer: Callable[[str], object]) -> Callable[..., Any]:
+        def probe(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if isinstance(path, str | os.PathLike) and is_network_or_device_path(str(path)):
+                blocked_probes.append(str(path))
+                return blocked_answer(str(path))
+            return real(path, *args, **kwargs)
+
+        return probe
+
+    def fake_create_environment(path: str, *, safe: bool = True) -> SimpleNamespace:
+        return SimpleNamespace(executable=_interpreter_in(str(path)), path=str(path), version_info=(3, 14, 0))
+
+    def no_detected_python(workspace_root: Path) -> tuple[Path, Path | None]:
+        raise ConfigError("no interpreter")
+
+    monkeypatch.setattr(os.path, "realpath", recording(os.path.realpath, lambda path: path))
+    monkeypatch.setattr(os.path, "isfile", recording(os.path.isfile, lambda path: False))
+    monkeypatch.setattr(os.path, "exists", recording(os.path.exists, lambda path: False))
+    for target in ("jedi", "jedi.api.environment", "jedi.api.project"):
+        monkeypatch.setattr(f"{target}.create_environment", fake_create_environment)
+    monkeypatch.setattr(jedi, "find_system_environments", lambda: [])
+    monkeypatch.setattr("python_refactor_mcp.util.python_detect.detect_python", no_detected_python)
+
+    config = ServerConfig(
+        workspace_root=tmp_path,
+        python_executable=Path("python"),
+        venv_path=None,
+        pyright_executable="pyright-langserver",
+        pyrightconfig_path=None,
+        rope_prefs={},
+    )
+    jedi.api.environment._get_cached_default_environment.clear_cache()
+    yield _AmbientSetup(JediBackend(config), local_interpreters, blocked_probes)
+    jedi.api.environment._get_cached_default_environment.clear_cache()
+
+
+@_WINDOWS_ONLY
+@pytest.mark.parametrize("ambient_setup", _AMBIENT_CASES, indirect=True)
+def test_implicit_project_environment_skips_network_or_device_values(ambient_setup: _AmbientSetup) -> None:
+    """Without a venv, the project environment comes from a local value or this interpreter."""
+    ambient_setup.backend.initialize()
+
+    environment = ambient_setup.backend._require_project().get_environment()
+
+    assert ambient_setup.blocked_probes == []
+    assert environment.executable == next(iter(ambient_setup.local_interpreters), sys.executable)
+
+
+@_WINDOWS_ONLY
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ambient_setup", _AMBIENT_CASES, indirect=True)
+async def test_list_environments_skips_network_or_device_values(ambient_setup: _AmbientSetup) -> None:
+    """Listing reports only the local ambient environments and never probes the others."""
+    environments = await ambient_setup.backend.list_environments()
+
+    assert ambient_setup.blocked_probes == []
+    assert [environment.path for environment in environments] == ambient_setup.local_interpreters
