@@ -201,6 +201,9 @@ async def get_symbol_outline(
     """Return a filtered symbol outline for one file, batch, or full workspace.
 
     ``limit`` bounds root items; ``max_nodes`` bounds roots plus descendants.
+    If any file's symbols cannot be read, the first such error is raised: the
+    result has no failure field, so a partial outline would read as complete
+    (ADR 0017).
     """
     if file_path is not None and file_paths is not None:
         raise ToolInputError("file_path and file_paths are mutually exclusive")
@@ -253,8 +256,9 @@ async def get_symbol_outline(
     all_results = await asyncio.gather(*[_fetch(p) for p in candidate_files], return_exceptions=True)
     outlines: list[SymbolOutlineItem] = []
     for result in all_results:
-        if isinstance(result, list):
-            outlines.extend(result)
+        if isinstance(result, BaseException):
+            raise result
+        outlines.extend(result)
 
     # Re-nest flattened inner functions: Pyright's documentSymbol can report
     # nested closures (e.g., _work() inside async methods) as top-level

@@ -54,7 +54,7 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 | `get_type_definition` | Navigate to type definitions for a symbol. | `list[Location]` |
 | `find_implementations` | Navigate to concrete implementation locations. | `list[Location]` |
 | `get_folding_ranges` | Return foldable code regions for chunked analysis. | `list[FoldingRange]` |
-| `get_symbol_outline` | Return a hierarchical symbol outline for a file or workspace. `limit` counts root items and `max_nodes` counts roots plus descendants; workspace scans default to 500 roots / 250 nodes. Check `truncated`. | `SymbolOutlineResult` |
+| `get_symbol_outline` | Return a hierarchical symbol outline for a file or workspace. `limit` counts root items and `max_nodes` counts roots plus descendants; workspace scans default to 500 roots / 250 nodes. Check `truncated`. One file whose symbols cannot be read fails the whole call ([recovery](adr/0017-outline-fails-whole.md#migration)). | `SymbolOutlineResult` |
 | `call_hierarchy` | Return callers and callees for a symbol. | `CallHierarchyResult` |
 | `type_hierarchy` | Return supertypes/subtypes for a class/type symbol. | `TypeHierarchyResult` |
 | `selection_range` | Return nested selection ranges for one or more positions. | `list[SelectionRangeResult]` |
