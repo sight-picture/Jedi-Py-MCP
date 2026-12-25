@@ -47,7 +47,7 @@ class PyrightSearchBackend(Protocol):
     """Protocol describing Pyright search methods used by this module."""
 
     async def ensure_file_open(self, file_path: str) -> None:
-        """Open a file in the language server session so its references become searchable."""
+        """Open a file, or re-sync it if edited on disk, so its references are searchable."""
         ...
 
     async def get_references(

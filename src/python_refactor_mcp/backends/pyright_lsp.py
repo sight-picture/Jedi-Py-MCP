@@ -281,6 +281,11 @@ class PyrightLSPClient:
         Refuses on a closed backend, and re-checks after the new process started: a
         ``shutdown`` that began meanwhile waits for the restart lock, so this method
         never leaves a live process behind a closed backend.
+
+        The documents that were open are reopened on the new session from their current
+        disk text, so answers that depend on the open set survive a restart. A document
+        that can no longer be read is dropped; a restart that fails keeps the whole set
+        for the next one.
         """
         self._require_open()
         if self._startup_command is None:
@@ -291,13 +296,19 @@ class PyrightLSPClient:
                 await self._client.shutdown()
             except Exception as exc:
                 raise PyrightError("Could not stop the previous Pyright language server.") from exc
+            reopen = sorted(self._open_files)
             self._clear_documents()
             self._client = self._make_client()
             try:
                 await self._client.start(self._startup_command)
                 await self._initialize_session()
+                self._session_invalid = False
+                await self._reopen_documents(reopen)
                 self._require_open()
             except (Exception, asyncio.CancelledError) as exc:
+                # Before any await: a second cancellation must not lose the open set.
+                self._open_files.update(reopen)
+                self._session_invalid = True
                 try:
                     await self._client.shutdown()
                 except Exception:
@@ -305,8 +316,17 @@ class PyrightLSPClient:
                 if isinstance(exc, asyncio.CancelledError):
                     raise
                 raise PyrightError("Could not restart the Pyright language server.") from exc
-            self._session_invalid = False
             _LOGGER.info("Pyright process restarted successfully")
+
+    async def _reopen_documents(self, paths: list[str]) -> None:
+        """Open ``paths`` on a new session, skipping the unreadable ones. Lock held."""
+        for path in paths:
+            try:
+                text, stamp = self._read_document(path)
+            except (ToolInputError, PyrightError):
+                _LOGGER.warning("Not reopening unreadable document %s", path, exc_info=True)
+                continue
+            await self._sync_document(path, text, stamp)
 
     def _make_client(self) -> LSPClient:
         """Create a fresh LSP transport client.
@@ -521,14 +541,14 @@ class PyrightLSPClient:
             raise PyrightError(f"Cannot read file {absolute_path}: {exc}") from exc
 
     async def ensure_file_open(self, file_path: str) -> None:
-        """Open a document in the language server session if needed."""
+        """Open a document in the session, or re-synchronize it if it changed on disk."""
         absolute_path = normalize_path(file_path)
-        await self._ensure_healthy()
-        async with self._document_lock:
-            self._scan_owned.discard(absolute_path)
-            if absolute_path not in self._file_contents:
-                text, stamp = self._read_document(absolute_path)
-                await self._sync_document(absolute_path, text, stamp)
+        try:
+            await self._on_healthy_transport(
+                lambda transport: self._refresh_document(absolute_path, transport)
+            )
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise PyrightError("Could not open file with Pyright.") from exc
 
     async def _refresh_document(self, absolute_path: str, transport: LSPClient, *, adopt: bool = True) -> None:
         """Synchronize current disk contents with Pyright before analysis.
@@ -750,11 +770,8 @@ class PyrightLSPClient:
         cancellation arrives while waiting for the document lock, the bookkeeping is still
         settled and the paths are left open (bounded: they are no longer scan-owned).
 
-        After a session restart (``_clear_documents`` keeps ``_scan_owned`` on purpose) a path
-        that was already open when the scan claimed it and was reopened by the scan afterwards
-        is not owned, so it stays open once the scan ends: a bounded, benign effect (one
-        document per such path, closed by the next restart); clearing ``_scan_owned`` on
-        restart would instead leave documents the scan reopened open forever.
+        A session restart reopens the open documents, and ``_clear_documents`` keeps
+        ``_scan_owned`` on purpose, so a scan still closes the documents it owns afterwards.
         """
         try:
             await self._document_lock.acquire()

@@ -16,6 +16,7 @@ from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient, path_to_u
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import LspFeatureUnsupportedError, PyrightError, ToolInputError
 from python_refactor_mcp.models import CallHierarchyItem, Position, Range, TypeHierarchyItem
+from python_refactor_mcp.tools.search._helpers import open_target_files
 from python_refactor_mcp.util.lsp_client import (
     JSONDict,
     JSONValue,
@@ -335,6 +336,13 @@ async def test_ensure_file_open_deduplicates(tmp_path: Path) -> None:
 
     did_open_calls = [name for name, _ in fake_client.notifications if name == "textDocument/didOpen"]
     assert len(did_open_calls) == 1
+
+    # An edit on disk is re-synchronized by the next open, not ignored.
+    sample.write_text("x = 2\n", encoding="utf-8")
+    await backend.ensure_file_open(str(sample))
+
+    assert [name for name, _ in fake_client.notifications] == ["textDocument/didOpen", "textDocument/didChange"]
+    assert fake_client.notifications[1][1]["contentChanges"] == [{"text": "x = 2\n"}]
 
 
 @pytest.mark.asyncio
@@ -1967,6 +1975,154 @@ async def test_non_positional_request_resyncs_edited_document(tmp_path: Path) ->
     changes = [payload for name, payload in client.notifications if name == "textDocument/didChange"]
     assert len(changes) == 1
     assert changes[0]["contentChanges"] == [{"text": "y: int = 2\n"}]
+
+
+class _SessionClient(FakeLSPClient):
+    """Initializable transport answering references with one location per opened document."""
+
+    def __init__(self) -> None:
+        super().__init__({"initialize": {"result": {"capabilities": {"referencesProvider": True}}}})
+
+    def opened_uris(self) -> list[str]:
+        uris: list[str] = []
+        for name, payload in self.notifications:
+            document = payload.get("textDocument")
+            if name == "textDocument/didOpen" and isinstance(document, dict):
+                uris.append(str(document["uri"]))
+        return uris
+
+    async def send_request(self, method: str, params: dict[str, JSONValue]) -> JSONDict:
+        if method != "textDocument/references":
+            return await super().send_request(method, params)
+        span: JSONDict = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}
+        return {"result": [{"uri": uri, "range": span} for uri in self.opened_uris()]}
+
+
+class _FailsInitializeClient(_SessionClient):
+    async def send_request(self, method: str, params: dict[str, JSONValue]) -> JSONDict:
+        raise RuntimeError("initialize failed")
+
+
+class _FailsSecondDidOpenClient(_SessionClient):
+    def __init__(self, failure: BaseException) -> None:
+        super().__init__()
+        self._failure = failure
+
+    async def send_notification(self, method: str, params: dict[str, JSONValue]) -> None:
+        await super().send_notification(method, params)
+        if len(self.opened_uris()) == 2:
+            raise self._failure
+
+
+def _restartable_harness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    current: FakeLSPClient,
+    *replacements: FakeLSPClient,
+) -> DiagnosticsHarness:
+    backend, _ = _diagnostics_harness(tmp_path, current)
+    remaining = iter(replacements)
+    monkeypatch.setattr(backend, "_startup_command", ["fake-pyright"])
+    monkeypatch.setattr(backend, "_make_client", lambda: next(remaining))
+    return backend
+
+
+def _python_files(tmp_path: Path, *names: str) -> list[Path]:
+    files = [tmp_path / f"{name}.py" for name in names]
+    for path in files:
+        path.write_text("VALUE = 1\n", encoding="utf-8")
+    return files
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_restart_fails", [False, True], ids=["restart", "failed-restart-then-restart"])
+async def test_restart_reopens_the_scan_open_set(
+    first_restart_fails: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A references scan answers the same after a restart, even one that first failed."""
+    failing = [_FailsInitializeClient()] if first_restart_fails else []
+    backend = _restartable_harness(tmp_path, monkeypatch, _SessionClient(), *failing, _SessionClient())
+    files = _python_files(tmp_path, "a", "b")
+    await open_target_files(backend, files)
+    before = await backend.get_references(str(files[0]), 0, 0, True)
+
+    if first_restart_fails:
+        with pytest.raises(PyrightError, match="Could not restart"):
+            await backend.restart_server()
+    await backend.restart_server()
+
+    assert len(before) == 2
+    assert await backend.get_references(str(files[0]), 0, 0, True) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [(BrokenPipeError("gone"), PyrightError), (asyncio.CancelledError(), asyncio.CancelledError)],
+    ids=["raises", "cancelled"],
+)
+async def test_failed_replay_keeps_the_open_set(
+    failure: BaseException,
+    raised: type[BaseException],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replay interrupted part-way loses no document: the next restart opens them all."""
+    final = _SessionClient()
+    backend = _restartable_harness(
+        tmp_path, monkeypatch, _SessionClient(), _FailsSecondDidOpenClient(failure), final
+    )
+    files = _python_files(tmp_path, "a", "b")
+    await open_target_files(backend, files)
+
+    with pytest.raises(raised):
+        await backend.restart_server()
+    await backend.restart_server()
+
+    assert final.opened_uris() == [path_to_uri(str(path)) for path in files]
+
+
+@pytest.mark.asyncio
+async def test_replay_skips_a_deleted_document(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A document deleted before the restart is dropped from the open set, not fatal."""
+    replacement, later = _SessionClient(), _SessionClient()
+    backend = _restartable_harness(tmp_path, monkeypatch, _SessionClient(), replacement, later)
+    first, deleted, last = _python_files(tmp_path, "a", "b", "c")
+    await open_target_files(backend, [first, deleted, last])
+    deleted.unlink()
+
+    await backend.restart_server()
+    deleted.write_text("VALUE = 1\n", encoding="utf-8")
+    await backend.restart_server()
+
+    survivors = [path_to_uri(str(path)) for path in (first, last)]
+    assert replacement.opened_uris() == survivors
+    assert later.opened_uris() == survivors
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement_disconnects", [False, True], ids=["recovers", "stays-down"])
+async def test_ensure_file_open_replaces_a_disconnected_transport(
+    replacement_disconnects: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transport lost during the open is replaced once; a second loss is a backend error."""
+
+    class Disconnected(_SessionClient):
+        async def send_notification(self, method: str, params: dict[str, JSONValue]) -> None:
+            if method == "textDocument/didOpen":
+                raise BrokenPipeError("gone")
+            await super().send_notification(method, params)
+
+    replacement = Disconnected() if replacement_disconnects else _SessionClient()
+    backend = _restartable_harness(tmp_path, monkeypatch, Disconnected(), replacement)
+    sample = _python_files(tmp_path, "a")[0]
+
+    if replacement_disconnects:
+        with pytest.raises(PyrightError, match="Could not open file"):
+            await backend.ensure_file_open(str(sample))
+    else:
+        await backend.ensure_file_open(str(sample))
+        assert replacement.opened_uris() == [path_to_uri(str(sample))]
 
 
 class ClosableClientHarness(PyrightClientHarness):
