@@ -1266,21 +1266,21 @@ async def test_extract_superclass_apply_writes_and_refreshes(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_extract_superclass_missing_member_raises(tmp_path: Path) -> None:
-    """A requested member absent from the class body raises ``BackendError``."""
-    from python_refactor_mcp.errors import BackendError
+    """A requested member absent from the class body raises ``ToolInputError``."""
+    from python_refactor_mcp.errors import ToolInputError
 
     target = tmp_path / "m.py"
     target.write_text(_SUPERCLASS_SOURCE, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match="not found"):
+    with pytest.raises(ToolInputError, match="not found"):
         await refactoring.extract_superclass(pyright, str(target), "Foo", "Base", ["nonexistent"], apply=False)
 
 
 @pytest.mark.asyncio
 async def test_extract_superclass_rejects_property_member(tmp_path: Path) -> None:
     """A ``@property`` member cannot be hoisted."""
-    from python_refactor_mcp.errors import BackendError
+    from python_refactor_mcp.errors import ToolInputError
 
     target = tmp_path / "m.py"
     target.write_text(
@@ -1289,33 +1289,33 @@ async def test_extract_superclass_rejects_property_member(tmp_path: Path) -> Non
     )
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match="property"):
+    with pytest.raises(ToolInputError, match="property"):
         await refactoring.extract_superclass(pyright, str(target), "Foo", "Base", ["value"], apply=False)
 
 
 @pytest.mark.asyncio
 async def test_extract_superclass_missing_class_raises(tmp_path: Path) -> None:
-    """A class name absent from the file raises ``BackendError``."""
-    from python_refactor_mcp.errors import BackendError
+    """A class name absent from the file raises ``ToolInputError``."""
+    from python_refactor_mcp.errors import ToolInputError
 
     target = tmp_path / "m.py"
     target.write_text(_SUPERCLASS_SOURCE, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match="not found"):
+    with pytest.raises(ToolInputError, match="not found"):
         await refactoring.extract_superclass(pyright, str(target), "Missing", "Base", ["bar"], apply=False)
 
 
 @pytest.mark.asyncio
 async def test_extract_superclass_empty_members_raises(tmp_path: Path) -> None:
-    """An empty members list raises ``BackendError``."""
-    from python_refactor_mcp.errors import BackendError
+    """An empty members list raises ``ToolInputError``."""
+    from python_refactor_mcp.errors import ToolInputError
 
     target = tmp_path / "m.py"
     target.write_text(_SUPERCLASS_SOURCE, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match="at least one member"):
+    with pytest.raises(ToolInputError, match="at least one member"):
         await refactoring.extract_superclass(pyright, str(target), "Foo", "Base", [], apply=False)
 
 
@@ -1347,7 +1347,7 @@ async def test_extract_superclass_preflight_rejects_ambiguous_requests_without_w
     target = tmp_path / "m.py"
     target.write_text(source, encoding="utf-8")
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         await refactoring.extract_superclass(AsyncMock(), str(target), "Foo", base_name, members, apply=False)
 
     assert target.read_text(encoding="utf-8") == source
@@ -1459,7 +1459,7 @@ async def test_extract_class_rejects_method_dependency_left_on_source(tmp_path: 
     target.write_text(_EXTRACT_CLASS_SOURCE, encoding="utf-8")
     pyright = AsyncMock()
 
-    with pytest.raises(BackendError, match="unselected self member"):
+    with pytest.raises(ToolInputError, match="unselected self member"):
         await refactoring.extract_class(
             pyright,
             str(target),
@@ -1493,7 +1493,7 @@ async def test_extract_class_rejects_invalid_or_colliding_requests(
     target = tmp_path / "order.py"
     target.write_text(_EXTRACT_CLASS_SOURCE, encoding="utf-8")
 
-    with pytest.raises(BackendError, match=error):
+    with pytest.raises(ToolInputError, match=error):
         await refactoring.extract_class(
             AsyncMock(),
             str(target),

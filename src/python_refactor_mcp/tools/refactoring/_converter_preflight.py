@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import libcst as cst
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import ToolInputError
 
 _MUTABLE_DEFAULT_CONSTRUCTORS = frozenset({"bytearray", "dict", "list", "set"})
 
@@ -34,9 +34,9 @@ def top_level_class(module: cst.Module, class_name: str) -> cst.ClassDef:
         if isinstance(statement, cst.ClassDef) and statement.name.value == class_name
     ]
     if not matches:
-        raise BackendError(f"Top-level class {class_name!r} not found")
+        raise ToolInputError(f"Top-level class {class_name!r} not found (parameter: class_name)")
     if len(matches) > 1:
-        raise BackendError(f"Multiple top-level classes named {class_name!r} found")
+        raise ToolInputError(f"Multiple top-level classes named {class_name!r} found (parameter: class_name)")
     return matches[0]
 
 

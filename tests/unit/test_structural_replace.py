@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.tools.search.structural import compile_pattern, structural_replace
 
 _WARN = (
@@ -160,7 +160,7 @@ async def test_multi_file_apply_is_atomic_on_later_parse_failure(tmp_path: Path)
     first.write_text(original, encoding="utf-8")
     broken.write_text("def oops(:\n", encoding="utf-8")
 
-    with pytest.raises(BackendError, match=r"Failed to parse .*broken\.py"):
+    with pytest.raises(ToolInputError, match=r"Failed to parse .*broken\.py"):
         await structural_replace(
             AsyncMock(),
             _WARN,

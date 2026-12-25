@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import libcst as cst
 from pydantic import BaseModel as _RuntimeBaseModel
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import (
     apply_cst_transformer,
@@ -139,9 +139,11 @@ def _constructor_plan(
     source_class: cst.ClassDef,
 ) -> tuple[tuple[_FieldPlan, ...], str, cst.If, str]:
     if source_class.decorators or source_class.bases or source_class.keywords:
-        raise BackendError("convert_to_pydantic requires a plain undecorated class without bases")
+        raise ToolInputError(
+            "convert_to_pydantic requires a plain undecorated class without bases (parameter: class_name)"
+        )
     if not isinstance(source_class.body, cst.IndentedBlock):
-        raise BackendError("convert_to_pydantic does not support one-line class bodies")
+        raise ToolInputError("convert_to_pydantic does not support one-line class bodies (parameter: class_name)")
 
     constructors = [
         statement
@@ -149,16 +151,18 @@ def _constructor_plan(
         if isinstance(statement, cst.FunctionDef) and statement.name.value == "__init__"
     ]
     if len(constructors) != 1:
-        raise BackendError("convert_to_pydantic requires exactly one __init__ method")
+        raise ToolInputError("convert_to_pydantic requires exactly one __init__ method (parameter: class_name)")
     constructor = constructors[0]
     if constructor.decorators or constructor.asynchronous is not None:
-        raise BackendError("convert_to_pydantic does not support decorated or async constructors")
+        raise ToolInputError(
+            "convert_to_pydantic does not support decorated or async constructors (parameter: class_name)"
+        )
     if not isinstance(constructor.body, cst.IndentedBlock):
-        raise BackendError("convert_to_pydantic does not support one-line constructors")
+        raise ToolInputError("convert_to_pydantic does not support one-line constructors (parameter: class_name)")
     if constructor.returns is not None and not (
         isinstance(constructor.returns.annotation, cst.Name) and constructor.returns.annotation.value == "None"
     ):
-        raise BackendError("convert_to_pydantic only supports constructors returning None")
+        raise ToolInputError("convert_to_pydantic only supports constructors returning None (parameter: class_name)")
 
     params = constructor.params
     if (
@@ -169,23 +173,33 @@ def _constructor_plan(
         or params.star_kwarg is not None
         or not params.kwonly_params
     ):
-        raise BackendError("convert_to_pydantic requires self plus one or more keyword-only parameters")
+        raise ToolInputError(
+            "convert_to_pydantic requires self plus one or more keyword-only parameters (parameter: class_name)"
+        )
 
     if contains_comment(constructor):
-        raise BackendError("convert_to_pydantic refuses constructors containing comments")
+        raise ToolInputError("convert_to_pydantic refuses constructors containing comments (parameter: class_name)")
 
     fields: list[_FieldPlan] = []
     for parameter in params.kwonly_params:
         if parameter.name.value.startswith("_"):
-            raise BackendError("Pydantic model fields cannot start with an underscore")
+            raise ToolInputError("Pydantic model fields cannot start with an underscore (parameter: class_name)")
         if parameter.name.value in _SAFE_VALIDATION_NAMES:
-            raise BackendError(f"Field {parameter.name.value!r} conflicts with a reserved validation name")
+            raise ToolInputError(
+                f"Field {parameter.name.value!r} conflicts with a reserved validation name (parameter: class_name)"
+            )
         if parameter.annotation is None:
-            raise BackendError(f"Keyword-only parameter {parameter.name.value!r} requires an annotation")
+            raise ToolInputError(
+                f"Keyword-only parameter {parameter.name.value!r} requires an annotation (parameter: class_name)"
+            )
         if is_mutable_default(parameter.default):
-            raise BackendError(f"Mutable default for {parameter.name.value!r} is not semantics-preserving")
+            raise ToolInputError(
+                f"Mutable default for {parameter.name.value!r} is not semantics-preserving (parameter: class_name)"
+            )
         if parameter.name.value in _PYDANTIC_MEMBER_NAMES or parameter.name.value == "model_config":
-            raise BackendError(f"Field {parameter.name.value!r} conflicts with the Pydantic BaseModel API")
+            raise ToolInputError(
+                f"Field {parameter.name.value!r} conflicts with the Pydantic BaseModel API (parameter: class_name)"
+            )
         fields.append(
             _FieldPlan(
                 name=parameter.name.value,
@@ -197,41 +211,44 @@ def _constructor_plan(
     body = list(constructor.body.body)
     validation = _single_value_error_guard(body[0]) if body else None
     if validation is None:
-        raise BackendError("convert_to_pydantic requires exactly one leading `if ...: raise ValueError(...)` guard")
+        raise ToolInputError(
+            "convert_to_pydantic requires exactly one leading `if ...: raise ValueError(...)` guard"
+            " (parameter: class_name)"
+        )
     assignments = [_simple_self_assignment(statement) for statement in body[1:]]
     field_names = [field.name for field in fields]
     if assignments != field_names:
-        raise BackendError(
+        raise ToolInputError(
             "Constructor assignments must follow the validation guard and match keyword-only "
-            f"parameter order exactly; parameters={field_names!r}, assignments={assignments!r}"
+            f"parameter order exactly; parameters={field_names!r}, assignments={assignments!r} (parameter: class_name)"
         )
 
     loaded_names = _loaded_names(module, validation)
     referenced_fields = loaded_names.intersection(field_names)
     unsupported_names = loaded_names.difference(referenced_fields, _SAFE_VALIDATION_NAMES)
     if len(referenced_fields) != 1 or unsupported_names:
-        raise BackendError(
+        raise ToolInputError(
             "Validation guard must reference exactly one field and only bounded builtins; "
-            f"fields={sorted(referenced_fields)!r}, unsupported={sorted(unsupported_names)!r}"
+            f"fields={sorted(referenced_fields)!r}, unsupported={sorted(unsupported_names)!r} (parameter: class_name)"
         )
     validated_field = next(iter(referenced_fields))
     validated_plan = next(field for field in fields if field.name == validated_field)
     if validated_plan.default is not None:
-        raise BackendError("The validated field cannot have a default value")
+        raise ToolInputError("The validated field cannot have a default value (parameter: class_name)")
 
     existing_names: set[str] = set()
     for statement in source_class.body.body:
         if statement is constructor or _is_docstring(statement):
             continue
         if not isinstance(statement, cst.FunctionDef) or statement.decorators:
-            raise BackendError(
+            raise ToolInputError(
                 "convert_to_pydantic only preserves undecorated methods outside __init__; "
-                "descriptors and class data are unsupported"
+                "descriptors and class data are unsupported (parameter: class_name)"
             )
         existing_names.add(statement.name.value)
     collisions = existing_names.intersection(_PYDANTIC_MEMBER_NAMES)
     if collisions:
-        raise BackendError(f"Class member(s) conflict with BaseModel: {sorted(collisions)!r}")
+        raise ToolInputError(f"Class member(s) conflict with BaseModel: {sorted(collisions)!r} (parameter: class_name)")
 
     validator_name = f"_validate_{validated_field}"
     suffix = 2
@@ -274,7 +291,9 @@ def _pydantic_references(
                 and cst.Module([]).code_for_node(small.module) == "pydantic"
             ):
                 if isinstance(small.names, cst.ImportStar):
-                    raise BackendError("convert_to_pydantic does not support wildcard Pydantic imports")
+                    raise ToolInputError(
+                        "convert_to_pydantic does not support wildcard Pydantic imports (parameter: class_name)"
+                    )
                 for alias in small.names:
                     imported_name = cst.Module([]).code_for_node(alias.name)
                     if imported_name in {"BaseModel", "ConfigDict", "field_validator"}:
