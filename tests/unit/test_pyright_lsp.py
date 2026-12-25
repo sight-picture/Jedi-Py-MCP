@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -2254,9 +2255,9 @@ class OrderedClient(FakeLSPClient):
         await super().send_notification(method, params)
 
     async def send_request(self, method: str, params: dict[str, JSONValue]) -> JSONDict:
-        document = params["textDocument"]
-        assert isinstance(document, dict)
-        self.events.append(("request", method, str(document["uri"])))
+        document = params.get("textDocument")  # workspace and hierarchy requests name none
+        uri = str(document["uri"]) if isinstance(document, dict) else ""
+        self.events.append(("request", method, uri))
         return await super().send_request(method, params)
 
     def methods_for(self, path: Path, kind: str = "notify") -> list[str]:
@@ -2295,6 +2296,62 @@ async def test_get_diagnostics_resyncs_edited_open_dependency(tmp_path: Path) ->
     }
     order = [(event, method) for event, method, _target in client.events]
     assert order.index(("notify", "textDocument/didChange")) < order.index(("request", "textDocument/diagnostic"))
+
+
+_FIRST_LINE = Range(start=Position(line=0, character=0), end=Position(line=0, character=1))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("call", "method"),
+    [
+        (lambda backend, path: backend.get_hover(path, 0, 0), "textDocument/hover"),
+        (lambda backend, path: backend.get_references(path, 0, 0, True), "textDocument/references"),
+        (lambda backend, path: backend.get_code_actions(path, _FIRST_LINE, []), "textDocument/codeAction"),
+        (lambda backend, path: backend.get_inlay_hints(path, 0, 0, 0, 1), "textDocument/inlayHint"),
+        (lambda backend, path: backend.get_semantic_tokens(path), "textDocument/semanticTokens/full"),
+        (lambda backend, path: backend.workspace_symbol("VALUE"), "workspace/symbol"),
+    ],
+    ids=["hover", "references", "code_actions", "inlay_hints", "semantic_tokens", "workspace_symbol"],
+)
+async def test_semantic_request_resyncs_edited_open_dependency(
+    tmp_path: Path,
+    call: Callable[[PyrightLSPClient, str], Awaitable[object]],
+    method: str,
+) -> None:
+    backend, client, importer, dependency = await _open_dependency(tmp_path)
+    dependency.write_text("VALUE = 'changed'\n", encoding="utf-8")
+
+    await call(backend, str(importer))
+
+    assert client.methods_for(dependency) == ["textDocument/didChange"]
+    order = [(event, name) for event, name, _target in client.events]
+    assert order.index(("notify", "textDocument/didChange")) < order.index(("request", method))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda backend, path: backend.get_document_symbols(path),
+        lambda backend, path: backend.get_folding_ranges(path),
+        lambda backend, path: backend.get_selection_range(path, [Position(line=0, character=0)]),
+        # A follow-up carries positions from its prepare request, which already resynchronized.
+        lambda backend, path: backend.get_incoming_calls(
+            CallHierarchyItem(name="x", kind="function", file_path=path, range=_FIRST_LINE)
+        ),
+    ],
+    ids=["document_symbols", "folding_ranges", "selection_range", "incoming_calls"],
+)
+async def test_syntactic_and_follow_up_requests_leave_open_dependency_alone(
+    tmp_path: Path, call: Callable[[PyrightLSPClient, str], Awaitable[object]]
+) -> None:
+    backend, client, importer, dependency = await _open_dependency(tmp_path)
+    dependency.write_text("VALUE = 'changed'\n", encoding="utf-8")
+
+    await call(backend, str(importer))
+
+    assert client.methods_for(dependency) == []
 
 
 @pytest.mark.asyncio
