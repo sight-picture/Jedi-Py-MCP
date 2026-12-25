@@ -1,0 +1,1 @@
+- **Fixed:** `create_type_stubs`, `split_module`, `undo_refactoring` and `rollback_change_stack` now fail, writing nothing, when a generated folder cannot be listed, instead of acting on a partial file inventory.

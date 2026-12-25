@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +131,28 @@ async def test_exit_zero_without_stubs_is_error(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(type_stubs, "_run_pyright_createstub", _FakeCli(output="Type stub was created"))
     with pytest.raises(ToolInputError, match=r"no \.pyi stubs"):
         await create_type_stubs(_config(tmp_path), "pkg")
+    assert not (tmp_path / "typings" / "pkg").exists()
+
+
+@pytest.mark.asyncio
+async def test_unlistable_generated_folder_fails_before_publication(
+    tmp_path: Path, fake_cli: _FakeCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    original_scandir = os.scandir
+
+    def scandir(path: str | os.PathLike[str] = ".") -> object:
+        if Path(path).name == "sub":
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    with pytest.raises(PyrightError, match="enumerat"):
+        await create_type_stubs(_config(tmp_path), "pkg")
+
     assert not (tmp_path / "typings" / "pkg").exists()
 
 

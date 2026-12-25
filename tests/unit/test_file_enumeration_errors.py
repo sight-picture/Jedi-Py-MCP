@@ -6,6 +6,7 @@ import errno
 import os
 import re
 import stat
+import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -549,3 +550,69 @@ async def test_split_module_requires_complete_workspace_snapshots(
         await backend.split_module(str(source), {str(alpha): ["Alpha"], str(beta): ["Beta"]}, apply=apply)
 
     assert {path: path.read_bytes() for path in originals} == originals
+
+
+@pytest.mark.parametrize("apply", [False, True])
+async def test_split_module_rejects_an_unlistable_generated_folder(
+    workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    source = workspace.root / "source.py"
+    alpha = workspace.root / "alpha.py"
+    beta = workspace.root / "beta.py"
+    source.write_text("class Beta:\n    pass\n\nclass Alpha:\n    pass\n", encoding="utf-8")
+    alpha.touch()
+    beta.touch()
+    originals = {path: path.read_bytes() for path in (source, alpha, beta, workspace.source)}
+    backend = RopeBackend(make_config(workspace.root))
+    backend.initialize()
+    scratch = workspace.root.parent / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    original_scandir = os.scandir
+
+    def scandir(path: str | os.PathLike[str] = ".") -> object:
+        directory = Path(path)
+        if directory.name == workspace.source.parent.name and directory.is_relative_to(scratch):
+            raise PermissionError(errno.EACCES, _PRIVATE_PAYLOAD, str(directory))
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    with pytest.raises(RopeError, match="Could not enumerate"):
+        await backend.split_module(str(source), {str(alpha): ["Alpha"], str(beta): ["Beta"]}, apply=apply)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+@pytest.mark.parametrize("revert", ["undo", "rollback_change_stack"])
+async def test_revert_refuses_a_created_folder_it_cannot_list(
+    workspace: WorkspaceScan, monkeypatch: pytest.MonkeyPatch, revert: str
+) -> None:
+    """The listing fails only during the safety check; the later removal would succeed."""
+    module = workspace.root / "mod.py"
+    module.write_text("value = 1\n", encoding="utf-8")
+    backend = RopeBackend(make_config(workspace.root))
+    backend.initialize()
+    if revert == "rollback_change_stack":
+        await backend.begin_change_stack()
+    await backend.module_to_package(str(module), apply=True)
+    package = workspace.root / "mod"
+    added = package / "new.py"
+    added.write_text("mine = 1\n", encoding="utf-8")
+    original_scandir = os.scandir
+    denials = [package]
+
+    def scandir(path: str | os.PathLike[str] = ".") -> object:
+        if Path(path) in denials:
+            denials.remove(Path(path))
+            raise PermissionError(errno.EACCES, _PRIVATE_PAYLOAD, str(path))
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    with pytest.raises(RopeError):
+        await getattr(backend, revert)()
+
+    assert (package / "__init__.py").read_text(encoding="utf-8") == "value = 1\n"
+    assert added.read_text(encoding="utf-8") == "mine = 1\n"
+    assert not module.exists()

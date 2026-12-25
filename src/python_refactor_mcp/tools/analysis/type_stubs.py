@@ -18,6 +18,7 @@ from python_refactor_mcp.models import (
     TypeStubFreshnessResult,
     TypeStubSignatureDrift,
 )
+from python_refactor_mcp.util.file_filter import scan_files
 from python_refactor_mcp.util.shared import resolve_workspace_dir, validate_identifier
 
 if TYPE_CHECKING:
@@ -95,7 +96,8 @@ async def create_type_stubs(
             "(parameters: package_name, output_dir)"
         )
 
-    with tempfile.TemporaryDirectory(prefix="pyright-createstub-") as scratch:
+    # Cleanup of an unreadable tree must not replace the failure that reports it.
+    with tempfile.TemporaryDirectory(prefix="pyright-createstub-", ignore_cleanup_errors=True) as scratch:
         scratch_root = Path(scratch)
         returncode, output = await _run_pyright_createstub(config, package_name, scratch_root)
         if returncode != 0:
@@ -107,7 +109,11 @@ async def create_type_stubs(
             raise PyrightError(f"pyright --createstub exited {returncode} for {package_name!r}: {output.strip()}")
 
         generated = scratch_root / DEFAULT_STUB_DIR / top_level
-        if not generated.is_dir() or not any(generated.rglob("*.pyi")):
+        # Walk the scratch root, which always exists: a missing or unlistable
+        # ``generated`` then shows up as no stubs or as a scan failure.
+        scanned = scan_files(scratch_root, ".pyi", set()).require_complete(PyrightError)
+        stubs = [path.relative_to(generated) for path in scanned if path.is_relative_to(generated)]
+        if not stubs:
             raise ToolInputError(
                 f"Pyright produced no .pyi stubs for '{package_name}' (parameter: package_name)"
             )
@@ -119,7 +125,7 @@ async def create_type_stubs(
             raise ToolInputError(f"Stub target already exists: {target} (parameters: package_name, output_dir)")
         await asyncio.to_thread(shutil.move, str(generated), str(target))
 
-    files = sorted(str(path) for path in target.rglob("*.pyi"))
+    files = sorted(str(target / stub) for stub in stubs)
     return TypeStubCreationResult(package_name=package_name, output_dir=str(stub_root), files=files)
 
 
