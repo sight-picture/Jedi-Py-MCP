@@ -1,0 +1,1 @@
+- **Fixed:** `structural_search` scans at most eight files at once, and cancelling it no longer runs the queued scans.

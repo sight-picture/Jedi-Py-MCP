@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 import libcst as cst
 from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
 
+from python_refactor_mcp.util import cst_parse
+
 if TYPE_CHECKING:
     from python_refactor_mcp.models import SignatureOperation
 
@@ -116,7 +118,9 @@ def _positional_provenance(
             continue
         if explicit_default is not None:
             try:
-                defaults[name] = cst.parse_expression(explicit_default)
+                defaults[name] = cst_parse.parse_expression(
+                    explicit_default, "An operation default value (parameter: operations)"
+                )
             except cst.ParserSyntaxError:
                 continue
         elif source is not None and source.default is not None:
@@ -170,8 +174,8 @@ def restore_signature_metadata(
     restored (no target def, no dropped metadata, or unparseable input).
     """
     try:
-        orig_module = cst.parse_module(original_src)
-        new_module = cst.parse_module(new_src)
+        orig_module = cst_parse.parse_module(original_src, "The source file (parameter: file_path)")
+        new_module = cst_parse.parse_module(new_src, "The rewritten source file (parameter: file_path)")
     except cst.ParserSyntaxError:
         return new_src
 

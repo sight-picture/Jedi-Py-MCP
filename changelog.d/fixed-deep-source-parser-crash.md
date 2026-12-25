@@ -1,0 +1,1 @@
+- **Fixed:** Deeply nested source no longer kills the server inside the LibCST parser. A long-lived helper process parses every source of 256 characters or more first; a source that crashes, recurses out of or stalls the parser is refused with `INVALID_INPUT` (a per-file scan failure in `structural_search`). Parsing those sources takes about twice as long.
