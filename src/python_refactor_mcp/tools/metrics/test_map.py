@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 from typing import Protocol
 
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Location, ScanFailure, TestCoverageEntry, TestCoverageMap
 from python_refactor_mcp.util.file_filter import is_test_file, resolve_test_filter_root
 from python_refactor_mcp.util.scan import parse_python_file
@@ -59,7 +60,7 @@ async def get_test_coverage_map(
 
             try:
                 refs = await pyright.get_references(str(parsed.path), line, max(col, 0), True)
-            except Exception as exc:
+            except (BackendError, ToolInputError) as exc:
                 scan_failures.append(
                     ScanFailure(
                         file_path=str(parsed.path),

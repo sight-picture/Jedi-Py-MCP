@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import ToolInputError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import (
     Diagnostic,
     ImportSuggestion,
@@ -212,7 +212,7 @@ async def open_target_files(
     for path in files:
         try:
             await pyright.ensure_file_open(str(path))
-        except Exception as exc:  # every open failure becomes a visible ScanFailure, never a lost file
+        except (BackendError, ToolInputError) as exc:  # reported as this file's failure, never a lost file
             failures.append(ScanFailure(file_path=str(path.resolve()), phase="open", error_type=type(exc).__name__))
             continue
         opened.append(path)
