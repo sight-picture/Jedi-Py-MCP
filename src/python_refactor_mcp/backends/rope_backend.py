@@ -157,8 +157,10 @@ def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
 
     Undo writes back each change's earlier text, moves resources back and removes created
     folders with their whole tree. That destroys nothing only while every file still holds
-    what the entries left there (between two entries too), every moved-from path is free,
-    and every created folder holds only what the entries put in it.
+    what the entries left there (between two entries too), every moved or created path is
+    still there, every moved-from path is free inside a folder that still exists, and every
+    created folder holds only what the entries put in it. A missing path would otherwise
+    fail the undo part way through.
     """
     expected: dict[str, str] = {}
     created: dict[str, Any] = {}  # created folder -> the rope project that owns it
@@ -196,7 +198,10 @@ def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
         file = Path(path)
         if not file.is_file() or _decoded(file.read_bytes()) != text:
             unsafe.append(path)
-    unsafe.extend(path for path in vacated if os.path.exists(path))
+    unsafe.extend(path for path in placed if not os.path.exists(path))
+    # Undoing a move needs its source free and that source's folder present: paths are
+    # tracked at their current place, so a folder that history moved is found there.
+    unsafe.extend(path for path in vacated if os.path.exists(path) or not os.path.isdir(os.path.dirname(path)))
     for folder, project in created.items():
         unsafe.extend(_unrecorded_entries(folder, project, created, placed))
     return sorted(set(unsafe))

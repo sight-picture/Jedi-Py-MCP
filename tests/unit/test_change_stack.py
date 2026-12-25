@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -363,3 +364,31 @@ async def test_rollback_leaves_nothing_to_redo(tmp_path: Path) -> None:
         await backend.redo()
 
     assert _tree(tmp_path) == {"a.py": _SRC}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["moved_file_deleted", "source_folder_removed"])
+@pytest.mark.parametrize("revert", ["rollback", "undo", "commit_then_undo"])
+async def test_revert_refuses_when_a_move_cannot_be_undone(tmp_path: Path, revert: str, damage: str) -> None:
+    """A moved file or its source folder is gone: refuse up front, not part way through the undo."""
+    backend = _project(tmp_path, {"p/__init__.py": b"", "p/m.py": b"x = 1\n", "q/__init__.py": b"", "a.py": _SRC})
+    await backend.begin_change_stack()
+    await backend.move_module(str(tmp_path / "p" / "m.py"), str(tmp_path / "q"), apply=True)
+    await _rename_value(backend, tmp_path)
+    if damage == "source_folder_removed":
+        shutil.rmtree(tmp_path / "p")
+    else:
+        (tmp_path / "q" / "m.py").unlink()
+    damaged = _tree(tmp_path)
+    if revert == "commit_then_undo":
+        await backend.commit_change_stack()
+
+    with pytest.raises(ToolInputError, match=r"m\.py; nothing was reverted"):
+        if revert == "rollback":
+            await backend.rollback_change_stack()
+        else:
+            await backend.undo(2 if revert == "undo" else 1)
+
+    assert _tree(tmp_path) == damaged
+    if revert != "commit_then_undo":
+        await backend.commit_change_stack()  # the refused stack is still open

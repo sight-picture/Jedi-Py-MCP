@@ -14,7 +14,7 @@ The change stack was rope's `ChangeStack`, which counts its pushes and pops that
 - `commit_change_stack` writes no file. It folds those entries into one.
 - `rollback_change_stack` undoes those entries and clears the redo history. `refactor_transaction` aborts the same way.
 - `undo_refactoring` cannot undo past the start of an open stack.
-- Before writing, undo and rollback verify that undoing destroys nothing: every file still holds what the entries left there, between two entries too; every moved-from path is free; every folder the entries created holds only what they put in it (rope-ignored files and `__pycache__` excepted). Otherwise the call is refused and nothing is written.
+- Before writing, undo and rollback verify that undoing destroys nothing: every file still holds what the entries left there, between two entries too; every moved or created path still exists; every moved-from path is free and its folder still exists; every folder the entries created holds only what they put in it (rope-ignored files and `__pycache__` excepted). Otherwise the call is refused and nothing is written.
 
 ## Migration
 
@@ -22,7 +22,7 @@ Newly rejected with `ToolInputError` (`[INVALID_INPUT]`), nothing written:
 
 - `undo_refactoring` past the start of an open change stack. Commit or roll back the stack first.
 - `undo_refactoring` or `rollback_change_stack` when a recorded file changed outside the recorded operations. This includes a `format_code` or lint-fix apply on the same file (they write directly and are not recorded), `change_signature`, `split_module`, an editor save, and an ordinary apply made outside a stack. Restore the file, or for a stack call `commit_change_stack` to keep the current files.
-- The same two calls when a folder they would remove holds a file or folder the history did not put there, or a path a file was moved from is occupied again. Move the newcomer away first.
+- The same two calls when a folder they would remove holds a file or folder the history did not put there, a path a file was moved from is occupied again, a moved or created path is missing, or the folder a file would move back into is gone. Move the newcomer away, or restore the missing path, first.
 
 Also changed: `rollback_change_stack` clears the redo history.
 
