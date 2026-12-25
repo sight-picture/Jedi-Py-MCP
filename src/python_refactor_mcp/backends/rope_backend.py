@@ -446,17 +446,25 @@ def _workspace_sources(project: Project) -> list[tuple[str, str]]:
     return sources
 
 
-def _non_nfkc_identifier_error(project: Project) -> ToolInputError | None:
+def _non_nfkc_identifier_error(
+    operation: str, project: Project, *other_projects: Project
+) -> ToolInputError | None:
     """Explain a rope ``MismatchedTokenError`` by locating non-NFKC identifiers, or return ``None``.
 
     ``ast.parse`` NFKC-normalises identifiers, so rope's patched AST cannot match
     the normalised name against the raw source token. rope fails only for the
     modules it patches, so no static scan could decide up front; this runs after
     rope failed and only names the cause when it finds one (a different cause of
-    the same exception is re-raised by the caller, unchanged).
+    the same exception is re-raised by the caller, unchanged). Sites of
+    *other_projects* carry their project root; those of *project* are relative.
     """
+    sources = _workspace_sources(project)
+    for other in other_projects:
+        sources.extend(
+            (Path(other.root.real_path, path).as_posix(), text) for path, text in _workspace_sources(other)
+        )
     sites: list[str] = []
-    for path, text in _workspace_sources(project):
+    for path, text in sources:
         try:
             tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
         except (tokenize.TokenError, SyntaxError):
@@ -469,7 +477,7 @@ def _non_nfkc_identifier_error(project: Project) -> ToolInputError | None:
     if not sites:
         return None
     return ToolInputError(
-        f"change_signature: rope cannot match non-NFKC identifiers in a module it parses ({_report_sites(sites)}); "
+        f"{operation}: rope cannot match non-NFKC identifiers in a module it parses ({_report_sites(sites)}); "
         "use the NFKC spelling (unicodedata.normalize(\"NFKC\", name))"
     )
 
@@ -590,6 +598,27 @@ class RopeBackend:
             self._timeout = max(float(raw), 1.0) if raw else _DEFAULT_ROPE_TIMEOUT
         except ValueError:
             self._timeout = _DEFAULT_ROPE_TIMEOUT
+
+    async def _dispatch[T](self, work: Callable[[], T], op_name: str) -> T:
+        """Run rope *work* in a worker thread; every rope worker goes through here.
+
+        When rope cannot match a module's tokens, the non-NFKC identifiers that
+        cause it are reported as :class:`ToolInputError`. Other failures are
+        reported as :func:`run_in_thread` describes.
+        """
+
+        def _diagnosed() -> T:
+            try:
+                return work()
+            except MismatchedTokenError as exc:
+                operation = op_name.removeprefix("rope.")
+                if (diagnosis := _non_nfkc_identifier_error(operation, self._require_project())) is None:
+                    raise
+                raise diagnosis from exc
+
+        return await run_in_thread(
+            _diagnosed, timeout=self._timeout, error_cls=RopeError, op_name=op_name, logger=_LOGGER,
+        )
 
     def initialize(self) -> None:
         """Create rope project for the configured workspace root."""
@@ -1093,13 +1122,7 @@ class RopeBackend:
                 applied=apply and bool(edits),
             )
 
-        return await run_in_thread(
-            _work,
-            timeout=self._timeout,
-            error_cls=RopeError,
-            op_name="rope.split_module",
-            logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.split_module")
 
     async def rename(
         self,
@@ -1119,9 +1142,7 @@ class RopeBackend:
             changes = Rename(project, resource, offset).get_changes(new_name)
             return self._build_result(changes, f"Renamed symbol to '{new_name}'", apply)
 
-        result = await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.rename", logger=_LOGGER,
-        )
+        result = await self._dispatch(_work, "rope.rename")
         _LOGGER.debug("rope rename produced %d edits", len(result.edits))
         return result
 
@@ -1147,9 +1168,7 @@ class RopeBackend:
             changes = ExtractMethod(project, resource, start, end).get_changes(method_name, similar=similar)
             return self._build_result(changes, f"Extracted method '{method_name}'", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.extract_method", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.extract_method")
 
     async def extract_variable(
         self,
@@ -1172,9 +1191,7 @@ class RopeBackend:
             changes = ExtractVariable(project, resource, start, end).get_changes(variable_name)
             return self._build_result(changes, f"Extracted variable '{variable_name}'", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.extract_variable", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.extract_variable")
 
     async def inline(self, file_path: str, line: int, character: int, apply: bool) -> RefactorResult:
         """Inline a symbol and optionally apply edits."""
@@ -1187,9 +1204,7 @@ class RopeBackend:
             changes = create_inline(project, resource, offset).get_changes()
             return self._build_result(changes, "Inlined symbol", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.inline", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.inline")
 
     async def move(
         self,
@@ -1214,9 +1229,7 @@ class RopeBackend:
                 apply,
             )
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.move", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.move")
 
     async def introduce_parameter(
         self,
@@ -1244,9 +1257,7 @@ class RopeBackend:
                 apply,
             )
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.introduce_parameter", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.introduce_parameter")
 
     async def encapsulate_field(
         self,
@@ -1265,9 +1276,7 @@ class RopeBackend:
             changes = EncapsulateField(project, resource, offset).get_changes()
             return self._build_result(changes, "Encapsulated field", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.encapsulate_field", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.encapsulate_field")
 
     async def change_signature(
         self,
@@ -1316,10 +1325,6 @@ class RopeBackend:
                     "change_signature target must be a def function: the position resolves to a lambda, "
                     "a class without __init__, a variable, a module or nothing (parameter: line)"
                 ) from exc
-            except MismatchedTokenError as exc:
-                if (diagnosis := _non_nfkc_identifier_error(project)) is None:
-                    raise
-                raise diagnosis from exc
             pyname: Any = signature.pyname  # the constructor raised unless this resolved to a function
             pyfunction: Any = pyname.get_object()
             if isinstance(pyfunction.get_ast(), ast.AsyncFunctionDef):
@@ -1340,10 +1345,6 @@ class RopeBackend:
             )
             try:
                 changes = signature.get_changes([c for group in changers_by_operation for c in group])
-            except MismatchedTokenError as exc:
-                if (diagnosis := _non_nfkc_identifier_error(project)) is None:
-                    raise
-                raise diagnosis from exc
             except AssertionError as exc:
                 names = {signature.name, *([signature.others[0]] if signature.others else [])}
                 if (diagnosis := _double_star_call_error(project, names)) is None:
@@ -1354,9 +1355,7 @@ class RopeBackend:
                 _rename_parameter_bodies(changes, pyfunction, renames)
             return self._build_result(changes, "Changed function signature", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.change_signature", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.change_signature")
 
     async def restructure(
         self,
@@ -1379,9 +1378,7 @@ class RopeBackend:
             changes = refactor.get_changes(checks=checks, imports=imports, resources=resources)
             return self._build_result(changes, "Applied structural replacement", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.restructure", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.restructure")
 
     async def use_function(
         self,
@@ -1400,9 +1397,7 @@ class RopeBackend:
             changes = UseFunction(project, resource, offset).get_changes()
             return self._build_result(changes, "Replaced duplicated code with function call", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.use_function", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.use_function")
 
     async def introduce_factory(
         self,
@@ -1425,9 +1420,7 @@ class RopeBackend:
             changes = refactor.get_changes(factory_name or default_name, global_factory=global_factory)
             return self._build_result(changes, "Introduced factory", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.introduce_factory", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.introduce_factory")
 
     async def module_to_package(self, file_path: str, apply: bool) -> RefactorResult:
         """Convert a module into a package preserving public imports."""
@@ -1439,9 +1432,7 @@ class RopeBackend:
             changes = ModuleToPackage(project, resource).get_changes()
             return self._build_result(changes, "Converted module to package", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.module_to_package", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.module_to_package")
 
     async def local_to_field(
         self,
@@ -1460,9 +1451,7 @@ class RopeBackend:
             changes = LocalToField(project, resource, offset).get_changes()
             return self._build_result(changes, "Promoted local to field", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.local_to_field", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.local_to_field")
 
     async def method_object(
         self,
@@ -1482,9 +1471,7 @@ class RopeBackend:
             changes = MethodObject(project, resource, offset).get_changes(classname=classname)
             return self._build_result(changes, "Extracted method object", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.method_object", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.method_object")
 
     async def inline_method(
         self,
@@ -1503,9 +1490,7 @@ class RopeBackend:
             changes = create_inline(project, resource, offset).get_changes()
             return self._build_result(changes, "Inlined method", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.inline_method", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.inline_method")
 
     async def inline_parameter(
         self,
@@ -1524,9 +1509,7 @@ class RopeBackend:
             changes = create_inline(project, resource, offset).get_changes()
             return self._build_result(changes, "Inlined parameter", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.inline_parameter", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.inline_parameter")
 
     async def move_method(
         self,
@@ -1547,9 +1530,7 @@ class RopeBackend:
             changes = mover.get_changes(cast(Any, destination_attr))
             return self._build_result(changes, f"Moved method to '{destination_attr}'", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.move_method", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.move_method")
 
     async def move_module(
         self,
@@ -1572,9 +1553,7 @@ class RopeBackend:
                 apply,
             )
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.move_module", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.move_module")
 
     async def generate_code(
         self,
@@ -1602,9 +1581,7 @@ class RopeBackend:
             changes = generator.get_changes()
             return self._build_result(changes, f"Generated {kind}", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.generate_code", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.generate_code")
 
     async def fix_module_names(self, apply: bool) -> RefactorResult:
         """Batch-rename modules to conform to PEP 8 lowercase naming."""
@@ -1616,9 +1593,7 @@ class RopeBackend:
             changes = fixer.get_changes()
             return self._build_result(changes, "Fixed module names to PEP 8 convention", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.fix_module_names", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.fix_module_names")
 
     # ── Import organizer methods ──────────────────────────────────────────
 
@@ -1633,9 +1608,7 @@ class RopeBackend:
             changes = organizer.expand_star_imports(resource)
             return self._build_result(changes, "Expanded star imports", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.expand_star_imports", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.expand_star_imports")
 
     async def relatives_to_absolutes(self, file_path: str, apply: bool) -> RefactorResult:
         """Convert all relative imports to absolute imports."""
@@ -1648,9 +1621,7 @@ class RopeBackend:
             changes = organizer.relatives_to_absolutes(resource)
             return self._build_result(changes, "Converted relative imports to absolute", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.relatives_to_absolutes", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.relatives_to_absolutes")
 
     async def froms_to_imports(self, file_path: str, apply: bool) -> RefactorResult:
         """Convert ``from module import name`` to ``import module`` style."""
@@ -1663,9 +1634,7 @@ class RopeBackend:
             changes = organizer.froms_to_imports(resource)
             return self._build_result(changes, "Converted from-imports to import statements", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.froms_to_imports", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.froms_to_imports")
 
     async def handle_long_imports(self, file_path: str, apply: bool) -> RefactorResult:
         """Break long import lines per project preferences."""
@@ -1678,9 +1647,7 @@ class RopeBackend:
             changes = organizer.handle_long_imports(resource)
             return self._build_result(changes, "Handled long imports", apply)
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.handle_long_imports", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.handle_long_imports")
 
     # ── AutoImport cache ──────────────────────────────────────────────────
 
@@ -1698,9 +1665,7 @@ class RopeBackend:
                 results: list[tuple[str, str]] = self._autoimport.search(name)
                 return results
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.autoimport_search", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.autoimport_search")
 
     async def find_errors(self, file_path: str) -> list[dict[str, object]]:
         """Run rope's static analysis for bad name/attribute accesses."""
@@ -1720,9 +1685,7 @@ class RopeBackend:
                 })
             return results
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.find_errors", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.find_errors")
 
     # ── Undo/Redo History ──
 
@@ -1746,9 +1709,7 @@ class RopeBackend:
                 edits=[], files_affected=[], description=f"Undid {count} operation(s)", applied=True,
             )
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.undo", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.undo")
 
     async def redo(self, count: int = 1) -> RefactorResult:
         """Redo the last *count* undone refactoring operations."""
@@ -1768,9 +1729,7 @@ class RopeBackend:
                 edits=[], files_affected=[], description=f"Redid {count} operation(s)", applied=True,
             )
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.redo", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.redo")
 
     async def get_history(self) -> list[HistoryEntry]:
         """Return the refactoring history as a list of HistoryEntry objects."""
@@ -1791,9 +1750,7 @@ class RopeBackend:
                 ))
             return entries
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.get_history", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.get_history")
 
     # ── Change Stack ──
 
@@ -1848,13 +1805,7 @@ class RopeBackend:
                 file_operations=file_operations,
             )
 
-        return await run_in_thread(
-            _work,
-            timeout=self._timeout,
-            error_cls=RopeError,
-            op_name="rope.commit_change_stack",
-            logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.commit_change_stack")
 
     async def rollback_change_stack(self) -> str:
         """Revert every change pushed since ``begin_change_stack``."""
@@ -1876,13 +1827,7 @@ class RopeBackend:
                 self._change_stack_originals = {}
             return "Change stack rolled back"
 
-        return await run_in_thread(
-            _work,
-            timeout=self._timeout,
-            error_cls=RopeError,
-            op_name="rope.rollback_change_stack",
-            logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.rollback_change_stack")
 
     # ── Atomic multi-step transaction ──
 
@@ -2056,11 +2001,14 @@ class RopeBackend:
                     # Execution failure: revert every change already pushed in
                     # this transaction and report which step aborted and why.
                     stack.pop_all()
+                    cause: Exception = exc
+                    if isinstance(exc, MismatchedTokenError):
+                        cause = _non_nfkc_identifier_error(tool, project) or exc
                     return {
                         "committed": False,
                         "step_meta": step_meta,
                         "failed_index": index,
-                        "error": str(exc) or exc.__class__.__name__,
+                        "error": str(cause) or cause.__class__.__name__,
                     }
 
                 files_affected = sorted(step_spans)
@@ -2073,9 +2021,7 @@ class RopeBackend:
                 })
             return {"committed": True, "step_meta": step_meta, "failed_index": None, "error": None}
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.apply_transaction", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.apply_transaction")
 
     # ── Multi-Project Refactoring ──
 
@@ -2135,10 +2081,13 @@ class RopeBackend:
                     description=f"Multi-project rename to '{new_name}'",
                     applied=apply,
                 )
+            except MismatchedTokenError as exc:
+                diagnosis = _non_nfkc_identifier_error("multi_project_rename", project, *other_projects)
+                if diagnosis is None:
+                    raise
+                raise diagnosis from exc
             finally:
                 for proj in other_projects:
                     proj.close()
 
-        return await run_in_thread(
-            _work, timeout=self._timeout, error_cls=RopeError, op_name="rope.multi_project_rename", logger=_LOGGER,
-        )
+        return await self._dispatch(_work, "rope.multi_project_rename")

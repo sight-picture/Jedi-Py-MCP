@@ -442,7 +442,7 @@ def test_failure_diagnosis_finds_nothing_in_a_clean_workspace(tmp_path: Path) ->
     (tmp_path / "m.py").write_text("def f(a):\n    return a\n\n\nf(1)\n", encoding="utf-8")
     project = Project(str(tmp_path))
     try:
-        assert _non_nfkc_identifier_error(project) is None
+        assert _non_nfkc_identifier_error("rename", project) is None
         assert _double_star_call_error(project, {"f"}) is None
     finally:
         project.close()
@@ -788,6 +788,102 @@ async def test_multi_project_rename_rolls_back_when_later_write_fails(
 
     assert provider.read_text(encoding="utf-8") == "class Widget:\n    pass\n"
     assert consumer.read_text(encoding="utf-8") == "from library import Widget\n\nitem = Widget()\n"
+
+
+def _nfkc_workspace(tmp_path: Path, files: dict[str, str]) -> RopeBackend:
+    for name, source in files.items():
+        (tmp_path / name).write_text(source, encoding="utf-8")
+    backend = RopeBackend(_config(tmp_path))
+    backend.initialize()
+    return backend
+
+
+_CALLS_F = "def f(a):\n    return a + 1\n\n\nx = f(1)\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "files", "site"),
+    [
+        pytest.param("rename", {"m.py": _CALLS_F + f"{_FULLWIDTH_X} = 1\n"}, "m.py:6", id="rename-target-file"),
+        pytest.param(
+            "use_function",
+            {"m.py": _CALLS_F, "z.py": f"{_FULLWIDTH_X} = 1\n"},
+            "z.py:1",
+            id="use-function-unrelated-file",
+        ),
+    ],
+)
+async def test_rope_tools_name_the_non_nfkc_identifier_they_cannot_parse(
+    tmp_path: Path, tool: str, files: dict[str, str], site: str
+) -> None:
+    """Every rope tool that parses a non-NFKC module reports the site, not rope's bare token mismatch."""
+    backend = _nfkc_workspace(tmp_path, files)
+    module = str(tmp_path / "m.py")
+
+    with pytest.raises(ToolInputError, match=rf"^{tool}: rope cannot match non-NFKC identifiers") as exc_info:
+        if tool == "rename":
+            await backend.rename(module, 0, 4, "g", apply=True)
+        else:
+            await backend.use_function(module, 0, 4, apply=True)
+
+    assert site in str(exc_info.value)
+    _assert_untouched(tmp_path, files)
+
+
+@pytest.mark.asyncio
+async def test_rope_rename_ignores_non_nfkc_identifiers_in_an_unrelated_file(tmp_path: Path) -> None:
+    backend = _nfkc_workspace(tmp_path, {"m.py": _CALLS_F, "z.py": f"{_FULLWIDTH_X} = 1\n"})
+
+    result = await backend.rename(str(tmp_path / "m.py"), 0, 4, "g", apply=True)
+
+    assert result.applied is True
+    assert "def g(a)" in (tmp_path / "m.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_transaction_step_error_names_the_non_nfkc_identifier(tmp_path: Path) -> None:
+    files = {"m.py": _CALLS_F + f"{_FULLWIDTH_X} = 1\n"}
+    backend = _nfkc_workspace(tmp_path, files)
+
+    outcome = await backend.apply_transaction(
+        [("rename_symbol", {"file_path": str(tmp_path / "m.py"), "line": 0, "character": 4, "new_name": "g"})]
+    )
+
+    assert outcome["committed"] is False
+    assert outcome["error"].startswith("rename_symbol: rope cannot match non-NFKC identifiers")
+    assert "m.py:6" in outcome["error"]
+    _assert_untouched(tmp_path, files)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bad_file", "site"),
+    [
+        pytest.param("provider", "library.py:3", id="primary-project"),
+        pytest.param("consumer", "consumer/app.py:7", id="other-project"),
+    ],
+)
+async def test_multi_project_rename_names_the_non_nfkc_identifier(
+    tmp_path: Path, bad_file: str, site: str
+) -> None:
+    backend, provider, consumer, consumer_root = _multi_project_fixture(tmp_path)
+    if bad_file == "provider":
+        provider.write_text(f"class Widget:\n    pass\n{_FULLWIDTH_X} = 1\n", encoding="utf-8")
+    else:
+        consumer.write_text(
+            f"from library import Widget\n\n\ndef h():\n    return Widget()\n\n{_FULLWIDTH_X} = 1\n",
+            encoding="utf-8",
+        )
+    before = (provider.read_bytes(), consumer.read_bytes())
+
+    with pytest.raises(ToolInputError, match=r"^multi_project_rename: rope cannot match") as exc_info:
+        await backend.multi_project_rename(
+            [str(consumer_root)], str(provider), line=0, character=7, new_name="Gadget", apply=True,
+        )
+
+    assert site in str(exc_info.value).replace("\\", "/")
+    assert (provider.read_bytes(), consumer.read_bytes()) == before
 
 
 @pytest.mark.asyncio
