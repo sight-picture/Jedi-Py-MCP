@@ -11,13 +11,16 @@ Failures: an exception raised by the work is re-raised as the backend-specific
 exception: :class:`~python_refactor_mcp.errors.ToolInputError` reports the caller's
 own input, so it propagates unchanged.
 
+Executor: the caller chooses where the work runs. ``executor=None`` is the loop's
+default pool. A backend whose library is not thread-safe passes its own one-thread
+executor, so its calls run one at a time in dispatch order (ADR 0016).
+
 Worker lease: a thread cannot be stopped, so a caller that is cancelled or times out
 leaves its worker running. While a :data:`worker_lease_scope` is set (the tool
 boundary sets it), the worker holds its own lease on the workspace from dispatch until
-its task finishes, so a retired workspace is not shut down under it (ADR 0013). The
-lease is released when the worker task completes, which is when the thread returns;
-the one exception is event-loop teardown, which cancels the task while its thread may
-still run.
+its work finishes, so a retired workspace is not shut down under it (ADR 0013). The
+lease is released when the thread returns while the event loop is open; a thread that
+outlives the loop releases nothing.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import contextvars
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import Executor
 
 from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.util.timing import timed
@@ -47,7 +51,7 @@ class _CallerGone(Exception):
 
 
 def _finish_worker[T](worker: asyncio.Future[T], release: Callable[[], None] | None) -> None:
-    """Retire a finished worker task: retrieve its outcome, then give its lease back once."""
+    """Retire a finished worker: retrieve its outcome, then give its lease back once."""
     if not worker.cancelled():
         worker.exception()  # an abandoned worker's failure has no caller left to receive it
     if release is not None:
@@ -63,11 +67,13 @@ async def run_in_thread[T](
     timeout: float,
     error_cls: type[BackendError],
     op_name: str,
+    executor: Executor | None,
     logger: logging.Logger | None = None,
 ) -> T:
     """Run ``fn`` in a worker thread under ``timeout`` and re-raise failures.
 
-    The synchronous callable ``fn`` is dispatched via ``asyncio.to_thread`` and
+    The synchronous callable ``fn`` is dispatched on ``executor`` (``None``: the loop's
+    default pool) with the caller's context variables, and
     awaited under ``asyncio.wait_for(..., timeout=timeout)``. When ``logger`` is
     provided the await is wrapped in :func:`~python_refactor_mcp.util.timing.timed`
     so start/elapsed lines are emitted at DEBUG level; when ``logger`` is ``None``
@@ -80,8 +86,9 @@ async def run_in_thread[T](
     caller's own input, not a backend failure, so it propagates unchanged and
     keeps its caller-facing message.
 
-    The worker task is shielded: cancelling the caller or timing out abandons the
-    wait, never the thread. A worker still queued when its caller leaves is skipped
+    The worker is shielded: cancelling the caller or timing out abandons the
+    wait, never the thread. ``timeout`` includes any wait for a free thread. A worker
+    still queued when its caller leaves is skipped
     rather than run. See the module docstring for the worker lease.
     """
     scope = worker_lease_scope.get()
@@ -95,7 +102,8 @@ async def run_in_thread[T](
         return fn()
 
     try:
-        worker = asyncio.ensure_future(asyncio.to_thread(_guarded))
+        context = contextvars.copy_context()
+        worker = asyncio.get_running_loop().run_in_executor(executor, context.run, _guarded)
     except BaseException:
         if release is not None:
             release()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -525,7 +525,7 @@ async def test_new_refactor_tools_delegate_to_rope() -> None:
     await refactoring.local_to_field(pyright, rope, "/repo/a.py", 0, 0, apply=False)
     await refactoring.method_object(pyright, rope, "/repo/a.py", 0, 0, apply=False)
 
-    rope.change_signature.assert_awaited_once_with("/repo/a.py", 0, 0, operations, False)
+    rope.change_signature.assert_awaited_once_with("/repo/a.py", 0, 0, operations, False, ANY)
     rope.restructure.assert_awaited_once_with("${x}", "${x}", None, None, None, False)
     rope.use_function.assert_awaited_once_with("/repo/a.py", 0, 0, False)
     rope.introduce_factory.assert_awaited_once_with("/repo/a.py", 0, 0, None, True, False)

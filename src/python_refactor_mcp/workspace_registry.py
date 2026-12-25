@@ -419,7 +419,8 @@ class WorkspaceRegistry:
         never resolves a workspace that is being shut down (a request queued on the lock raises
         instead of creating one), and a cancellation cannot leave one running. A backend a
         request still holds is stopped too: the server is going away, and a closed Pyright
-        backend fails that request instead of restarting.
+        backend fails that request instead of restarting. Worker threads are not waited for:
+        a running rope operation finishes before its project is closed (ADR 0016).
         """
         async with self._lock:
             self._closed = True

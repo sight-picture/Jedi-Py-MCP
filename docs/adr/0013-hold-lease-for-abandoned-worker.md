@@ -10,9 +10,9 @@ ADR 0010 retires an evicted workspace when its last request releases its lease. 
 
 ## Decision
 
-- `run_in_thread` shields its worker task. Cancelling the caller or timing out abandons the wait, never the task, so the thread is not cancelled.
-- When a `worker_lease_scope` is set (`tool_error_boundary` sets it for each call that holds backends), `run_in_thread` borrows one extra lease before dispatch and releases it from the worker task's done-callback, exactly once, through `WorkspaceRegistry.release`. A retired workspace is therefore shut down only after both the request and the worker have released.
-- The lease is released when the worker task completes, which is when the thread returns, with one exception: event-loop teardown cancels the task while its thread may still run. That is acceptable because server teardown goes through `shutdown_all`, which does not wait for holders.
+- `run_in_thread` shields its worker. Cancelling the caller or timing out abandons the wait, never the work, so a running thread is not cancelled.
+- When a `worker_lease_scope` is set (`tool_error_boundary` sets it for each call that holds backends), `run_in_thread` borrows one extra lease before dispatch and releases it from the worker future's done-callback, exactly once, through `WorkspaceRegistry.release`. A retired workspace is therefore shut down only after both the request and the worker have released.
+- The lease is released when the thread returns while the event loop is open. A thread that outlives the loop releases nothing. That is acceptable because server teardown goes through `shutdown_all`, which does not wait for holders.
 - A worker still queued when its caller leaves is skipped instead of run (a mutating `apply=True` operation must not run after its caller is gone). A worker already running finishes.
 - `shutdown_all` is unchanged: it force-stops leased backends and never waits for workers, so a stuck rope operation cannot hang server stop. A late worker release after teardown starts nothing.
 - ADR 0010's bound on live backends widens: evicted workspaces may also stay alive for the worker threads their cancelled or timed-out requests left running.
@@ -24,4 +24,4 @@ ADR 0010 retires an evicted workspace when its last request releases its lease. 
 
 ## Migration
 
-Python-internal only: the MCP tool surface, error codes and manifest are unchanged, so this is not a breaking change. `run_in_thread` keeps its signature; backends called outside the tool boundary borrow nothing. Known remaining gaps, tracked separately: `shutdown_all` still closes rope under a running worker, and a timed-out worker can overlap the next rope call on the same project.
+Python-internal only: the MCP tool surface, error codes and manifest are unchanged, so this is not a breaking change. Backends called outside the tool boundary borrow nothing. Rope calls no longer overlap or get closed under a running worker (ADR 0016).

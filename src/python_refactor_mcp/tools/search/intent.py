@@ -507,6 +507,7 @@ async def _verify_selected(selected: list[Candidate], root: Path, pin: native_so
             timeout=_FRESHNESS_TIMEOUT,
             error_cls=IntentSearchError,
             op_name="intent source verification",
+            executor=None,
         )
     except IntentSearchError as failure:
         if isinstance(failure.__cause__, TimeoutError):
@@ -529,6 +530,7 @@ async def intent_search(root: Path, query: str, limit: int) -> IntentSearchResul
         timeout=_SCAN_TIMEOUT,
         error_cls=IntentSearchError,
         op_name="intent candidate scan",
+        executor=None,
     )
     pin = snapshot.take_root_pin()
     try:

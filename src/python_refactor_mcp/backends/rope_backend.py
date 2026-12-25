@@ -7,10 +7,10 @@ import copy
 import io
 import logging
 import os
-import threading
 import tokenize
 import unicodedata
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -561,6 +561,12 @@ def _rename_parameter_bodies(changes: ChangeSet, pyfunction: Any, renames: dict[
     change.new_contents = rename_parameter_bindings(change.new_contents, ordinal, renames, original=source)
 
 
+def _log_close_failure(closing: Future[None]) -> None:
+    """Report a failed deferred close; ``close()`` had already returned."""
+    if (failure := closing.exception()) is not None:
+        _LOGGER.warning("Rope close failed", exc_info=failure)
+
+
 def _build_autoimport(project: Project) -> AutoImport:
     """Build an in-memory AutoImport cache of the project's files in-process.
 
@@ -589,9 +595,13 @@ class RopeBackend:
         self._config = config
         self._project: Project | None = None
         self._autoimport: AutoImport | None = None
-        self._autoimport_lock = threading.Lock()
         self._change_stack: Any | None = None
         self._change_stack_originals: dict[str, bytes] = {}
+        # A rope Project is not thread-safe: every operation on it, close included, runs
+        # on this one thread in dispatch order (ADR 0016). Project, AutoImport and
+        # change-stack state is read and written only there.
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rope")
+        self._closed = False
         raw = os.environ.get("ROPE_OPERATION_TIMEOUT_SECONDS", "")
         try:
             self._timeout = max(float(raw), 1.0) if raw else _DEFAULT_ROPE_TIMEOUT
@@ -599,14 +609,23 @@ class RopeBackend:
             self._timeout = _DEFAULT_ROPE_TIMEOUT
 
     async def _dispatch[T](self, work: Callable[[], T], op_name: str) -> T:
-        """Run rope *work* in a worker thread; every rope worker goes through here.
+        """Run rope *work* on this backend's thread; every rope operation goes through here.
+
+        Operations run one at a time in dispatch order, each within a timeout that
+        includes its wait for earlier ones. After :meth:`close`, a new or still-queued
+        operation raises :class:`RopeError`.
 
         When rope cannot match a module's tokens, the non-NFKC identifiers that
         cause it are reported as :class:`ToolInputError`. Other failures are
         reported as :func:`run_in_thread` describes.
         """
 
+        if self._closed:
+            raise RopeError("rope backend is not initialized.")
+
         def _diagnosed() -> T:
+            if self._closed:
+                raise RopeError("rope backend is not initialized.")
             try:
                 return work()
             except MismatchedTokenError as exc:
@@ -616,7 +635,12 @@ class RopeBackend:
                 raise diagnosis from exc
 
         return await run_in_thread(
-            _diagnosed, timeout=self._timeout, error_cls=RopeError, op_name=op_name, logger=_LOGGER,
+            _diagnosed,
+            timeout=self._timeout,
+            error_cls=RopeError,
+            op_name=op_name,
+            executor=self._executor,
+            logger=_LOGGER,
         )
 
     def initialize(self) -> None:
@@ -629,13 +653,26 @@ class RopeBackend:
         # ``_build_autoimport``; no process pool is spawned at startup.
 
     def close(self) -> None:
-        """Close rope project resources if initialized."""
+        """Refuse further operations and close rope resources behind the running one.
+
+        Returns without waiting, so server teardown cannot hang on a stuck operation.
+        The close is queued on the operation thread: it runs after the operation in
+        progress, never under it, even once the event loop is gone. A failure is logged.
+        Calling again does nothing.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        self._executor.submit(self._close_now).add_done_callback(_log_close_failure)
+        self._executor.shutdown(wait=False)
+
+    def _close_now(self) -> None:
+        """Close the autoimport cache and the project. Runs on the operation thread."""
         try:
-            with self._autoimport_lock:
-                autoimport = self._autoimport
-                self._autoimport = None
-                if autoimport is not None:
-                    autoimport.close()
+            autoimport = self._autoimport
+            self._autoimport = None
+            if autoimport is not None:
+                autoimport.close()
         finally:
             if self._project is not None:
                 self._project.close()
@@ -643,8 +680,8 @@ class RopeBackend:
 
     @property
     def is_ready(self) -> bool:
-        """Whether the rope project is open. Cheap, non-blocking."""
-        return self._project is not None
+        """Whether the rope project accepts operations. Cheap, non-blocking."""
+        return self._project is not None and not self._closed
 
     def _require_project(self) -> Project:
         """Return initialized rope project or raise backend error."""
@@ -798,15 +835,6 @@ class RopeBackend:
                 removed = self._workspace_path(change.resource)
                 files = {path for path in files if not _is_within(path, removed)}
         return sorted(files)
-
-    def apply_edits(self, edits: list[TextEdit]) -> list[str]:
-        """Apply pre-computed text edits to disk with rollback on failure.
-
-        Public entry so tools that post-process rope's preview edits (e.g.
-        annotation-preserving ``change_signature``) can write the corrected
-        edits through the same rollback-capable path rope uses internally.
-        """
-        return self._apply_edits(edits)
 
     def _apply_edits(self, edits: list[TextEdit]) -> list[str]:
         """Apply pre-computed text edits to disk with rollback on failure."""
@@ -1276,16 +1304,21 @@ class RopeBackend:
         character: int,
         operations: list[SignatureOperation],
         apply: bool,
+        correct_edits: Callable[[list[TextEdit]], list[TextEdit]],
     ) -> RefactorResult:
         """Apply ordered signature changes to a function and call sites.
+
+        ``correct_edits`` receives rope's planned edits and returns the edits to report
+        and, with ``apply``, write. It runs inside the same operation as the planning and
+        the write, so no other write can land between them.
 
         .. note::
 
             Rope's ``ArgumentNormalizer`` / ``ArgumentAdder`` re-emit the
             parameter list without Python 3 type annotations and can drop
             default values (affects ``normalize`` / ``rename`` / ``reorder`` /
-            ``add`` / ``remove``). The tool layer runs a LibCST post-pass that
-            restores both while respecting explicit add/rename defaults and
+            ``add`` / ``remove``). The tool layer passes a LibCST post-pass as
+            ``correct_edits`` that restores both while respecting explicit add/rename defaults and
             ``inline_default`` removal.
 
         ``rename`` renames in place (position, default and call arguments are
@@ -1344,7 +1377,16 @@ class RopeBackend:
             _require_single_definition(changes, pyfunction)
             if renames:
                 _rename_parameter_bodies(changes, pyfunction, renames)
-            return self._build_result(changes, "Changed function signature", apply)
+            planned = self._build_result(changes, "Changed function signature", apply=False)
+            edits = correct_edits(planned.edits)
+            applied = apply and bool(edits)
+            if applied:
+                self._apply_edits(edits)
+            return planned.model_copy(update={
+                "edits": edits,
+                "files_affected": sorted({edit.file_path for edit in edits}),
+                "applied": applied,
+            })
 
         return await self._dispatch(_work, "rope.change_signature")
 
@@ -1650,11 +1692,10 @@ class RopeBackend:
 
         def _work() -> list[tuple[str, str]]:
             project = self._require_project()
-            with self._autoimport_lock:
-                if self._autoimport is None:
-                    self._autoimport = _build_autoimport(project)
-                results: list[tuple[str, str]] = self._autoimport.search(name)
-                return results
+            if self._autoimport is None:
+                self._autoimport = _build_autoimport(project)
+            results: list[tuple[str, str]] = self._autoimport.search(name)
+            return results
 
         return await self._dispatch(_work, "rope.autoimport_search")
 
@@ -1682,10 +1723,9 @@ class RopeBackend:
 
     async def undo(self, count: int = 1) -> RefactorResult:
         """Undo the last *count* refactoring operations."""
-        project = self._require_project()
 
         def _work() -> RefactorResult:
-            history = project.history
+            history = self._require_project().history
             available = len(history.undo_list)
             if count > available:
                 # Checked before the loop so no partial undo happens; rope's own
@@ -1704,10 +1744,9 @@ class RopeBackend:
 
     async def redo(self, count: int = 1) -> RefactorResult:
         """Redo the last *count* undone refactoring operations."""
-        project = self._require_project()
 
         def _work() -> RefactorResult:
-            history = project.history
+            history = self._require_project().history
             available = len(history.redo_list)
             if count > available:
                 raise ToolInputError(
@@ -1724,10 +1763,9 @@ class RopeBackend:
 
     async def get_history(self) -> list[HistoryEntry]:
         """Return the refactoring history as a list of HistoryEntry objects."""
-        project = self._require_project()
 
         def _work() -> list[HistoryEntry]:
-            history = project.history
+            history = self._require_project().history
             entries: list[HistoryEntry] = []
             for change_set in getattr(history, "undo_list", []):
                 description = str(getattr(change_set, "description", change_set))
@@ -1749,27 +1787,27 @@ class RopeBackend:
         """Start a new atomic change stack for chaining refactorings."""
         from rope.contrib.changestack import ChangeStack  # type: ignore[import-untyped]  # noqa: PLC0415
 
-        if self._change_stack is not None:
-            raise ToolInputError(
-                "begin_change_stack: a change stack is already active; "
-                "call commit_change_stack or rollback_change_stack first"
-            )
-        project = self._require_project()
-        self._change_stack = ChangeStack(project)
-        self._change_stack_originals = {}
-        return "Change stack started"
+        def _work() -> str:
+            if self._change_stack is not None:
+                raise ToolInputError(
+                    "begin_change_stack: a change stack is already active; "
+                    "call commit_change_stack or rollback_change_stack first"
+                )
+            self._change_stack = ChangeStack(self._require_project())
+            self._change_stack_originals = {}
+            return "Change stack started"
+
+        return await self._dispatch(_work, "rope.begin_change_stack")
 
     async def commit_change_stack(self) -> RefactorResult:
         """Collapse the current stack into one rope history entry and keep its edits."""
-        if self._change_stack is None:
-            raise ToolInputError(
-                "commit_change_stack: no active change stack to commit; call begin_change_stack first"
-            )
-
-        stack = self._change_stack
-        originals = dict(self._change_stack_originals)
-
         def _work() -> RefactorResult:
+            stack = self._change_stack
+            if stack is None:
+                raise ToolInputError(
+                    "commit_change_stack: no active change stack to commit; call begin_change_stack first"
+                )
+            originals = dict(self._change_stack_originals)
             project = self._require_project()
             merged = stack.merged()
             try:
@@ -1800,15 +1838,13 @@ class RopeBackend:
 
     async def rollback_change_stack(self) -> str:
         """Revert every change pushed since ``begin_change_stack``."""
-        if self._change_stack is None:
-            raise ToolInputError(
-                "rollback_change_stack: no active change stack to roll back; call begin_change_stack first"
-            )
-
-        stack = self._change_stack
-        originals = dict(self._change_stack_originals)
-
         def _work() -> str:
+            stack = self._change_stack
+            if stack is None:
+                raise ToolInputError(
+                    "rollback_change_stack: no active change stack to roll back; call begin_change_stack first"
+                )
+            originals = dict(self._change_stack_originals)
             try:
                 stack.pop_all()
                 for file_path, original in originals.items():
@@ -2028,9 +2064,8 @@ class RopeBackend:
         """Rename a symbol across multiple Rope projects simultaneously."""
         from rope.refactor.multiproject import MultiProjectRefactoring  # type: ignore[import-untyped]  # noqa: PLC0415
 
-        project = self._require_project()
-
         def _work() -> RefactorResult:
+            project = self._require_project()
             other_projects = [Project(root) for root in additional_roots]
             try:
                 resource = self._resource_for_path(file_path)
