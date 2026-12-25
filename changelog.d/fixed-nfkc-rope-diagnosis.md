@@ -1,0 +1,1 @@
+- **Fixed:** Every rope tool that parses a module with non-NFKC identifiers now reports the `path:line` sites as `[INVALID_INPUT]` instead of a bare `ROPE_BACKEND` token mismatch, including `multi_project_rename` and the failed step of `refactor_transaction` (non-nfkc-workspace-breaks-rope).

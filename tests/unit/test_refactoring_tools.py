@@ -1506,6 +1506,36 @@ async def test_extract_class_rejects_invalid_or_colliding_requests(
     assert target.read_text(encoding="utf-8") == _EXTRACT_CLASS_SOURCE
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("class_name", "new_class_name", "members", "collaborator_attribute", "label"),
+    [
+        ("\uff2frder", "Pricing", ["tax"], "_pricing", "class_name"),
+        ("Order", "\uff30ricing", ["tax"], "_pricing", "new_class_name"),
+        ("Order", "Pricing", ["\uff54ax"], "_pricing", "members"),
+        ("Order", "Pricing", ["tax"], "_\uff50ricing", "collaborator_attribute"),
+    ],
+)
+async def test_extract_class_rejects_non_nfkc_identifiers(
+    tmp_path: Path,
+    class_name: str,
+    new_class_name: str,
+    members: list[str],
+    collaborator_attribute: str,
+    label: str,
+) -> None:
+    """Every identifier argument goes through the shared validator, also on a direct call."""
+    target = tmp_path / "order.py"
+    target.write_text(_EXTRACT_CLASS_SOURCE, encoding="utf-8")
+
+    with pytest.raises(ToolInputError, match=rf"is not NFKC-normalized.*\(parameter: {label}\)$"):
+        await refactoring.extract_class(
+            AsyncMock(), str(target), class_name, new_class_name, members, collaborator_attribute,
+        )
+
+    assert target.read_text(encoding="utf-8") == _EXTRACT_CLASS_SOURCE
+
+
 @pytest.mark.parametrize("edit_key", ["changes", "documentChanges"])
 def test_workspace_edit_to_text_edits_tolerates_extra_lsp_range_keys(tmp_path: Path, edit_key: str) -> None:
     """LSP range payloads with keys the strict Range input model forbids still convert."""
