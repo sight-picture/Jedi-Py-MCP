@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import libcst as cst
 from libcst.metadata import CodePosition, MetadataWrapper, PositionProvider
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import (
     apply_cst_transformer,
@@ -131,9 +131,9 @@ def _top_level_function(module: cst.Module, function_name: str) -> cst.FunctionD
         if isinstance(statement, cst.FunctionDef) and statement.name.value == function_name
     ]
     if not matches:
-        raise BackendError(f"Top-level function {function_name!r} not found")
+        raise ToolInputError(f"Top-level function {function_name!r} not found (parameter: function_name)")
     if len(matches) > 1:
-        raise BackendError(f"Multiple top-level functions named {function_name!r} found")
+        raise ToolInputError(f"Multiple top-level functions named {function_name!r} found (parameter: function_name)")
     return matches[0]
 
 
@@ -154,24 +154,31 @@ def _return_fields(
     collector = _ReturnCollector()
     function.body.visit(collector)
     if not collector.returns:
-        raise BackendError("convert_to_typeddict requires at least one return statement")
+        raise ToolInputError("convert_to_typeddict requires at least one return statement (parameter: function_name)")
 
     returns: list[tuple[_ReturnField, ...]] = []
     expected_names: tuple[str, ...] | None = None
     for return_node in collector.returns:
         if not isinstance(return_node.value, cst.Dict):
-            raise BackendError("convert_to_typeddict only supports dict-literal return values")
+            raise ToolInputError(
+                "convert_to_typeddict only supports dict-literal return values (parameter: function_name)"
+            )
         fields: list[_ReturnField] = []
         seen: set[str] = set()
         for element in return_node.value.elements:
             if not isinstance(element, cst.DictElement):
-                raise BackendError("convert_to_typeddict does not support dictionary unpacking")
+                raise ToolInputError(
+                    "convert_to_typeddict does not support dictionary unpacking (parameter: function_name)"
+                )
             name = _string_key(element.key)
             if name is None:
-                raise BackendError("convert_to_typeddict requires unique string keys that are valid identifiers")
+                raise ToolInputError(
+                    "convert_to_typeddict requires unique string keys that are valid identifiers"
+                    " (parameter: function_name)"
+                )
             validate_identifier(name, "return dictionary key")
             if name in seen:
-                raise BackendError(f"Return dictionary contains duplicate key {name!r}")
+                raise ToolInputError(f"Return dictionary contains duplicate key {name!r} (parameter: function_name)")
             seen.add(name)
             position = positions.get(element.value)
             if not isinstance(position, CodePosition):
@@ -180,12 +187,15 @@ def _return_fields(
 
         names = tuple(field.name for field in fields)
         if not names:
-            raise BackendError("convert_to_typeddict requires at least one dictionary field")
+            raise ToolInputError(
+                "convert_to_typeddict requires at least one dictionary field (parameter: function_name)"
+            )
         if expected_names is None:
             expected_names = names
         elif names != expected_names:
-            raise BackendError(
+            raise ToolInputError(
                 f"All return dictionaries must use the same ordered keys; expected={expected_names!r}, found={names!r}"
+                " (parameter: function_name)"
             )
         returns.append(tuple(fields))
     return tuple(returns)
@@ -197,12 +207,16 @@ def _annotation_from_hover(field_name: str, type_string: str) -> cst.BaseExpress
     candidate = (match.group(1) if match is not None else raw).strip()
     candidate = candidate.replace("builtins.", "")
     if not candidate or _UNKNOWN_TYPE_PATTERN.search(candidate):
-        raise BackendError(f"Pyright could not infer a concrete type for field {field_name!r}")
+        raise ToolInputError(
+            f"Pyright could not infer a concrete type for field {field_name!r} (parameter: function_name)"
+        )
     candidate = _widen_literal_type(field_name, candidate)
     try:
         return cst.parse_expression(candidate)
     except cst.ParserSyntaxError as exc:
-        raise BackendError(f"Pyright returned an unusable type for field {field_name!r}: {type_string!r}") from exc
+        raise ToolInputError(
+            f"Pyright returned an unusable type for field {field_name!r} (parameter: function_name)"
+        ) from exc
 
 
 def _widen_literal_type(field_name: str, candidate: str) -> str:
@@ -239,10 +253,14 @@ def _widen_literal_type(field_name: str, candidate: str) -> str:
         try:
             value = ast.literal_eval(value_node)
         except ValueError, TypeError:
-            raise BackendError(f"Pyright inferred a non-primitive Literal type for field {field_name!r}") from None
+            raise ToolInputError(
+                f"Pyright inferred a non-primitive Literal type for field {field_name!r} (parameter: function_name)"
+            ) from None
         type_name = primitive_names.get(type(value))
         if type_name is None:
-            raise BackendError(f"Pyright inferred an unsupported Literal type for field {field_name!r}")
+            raise ToolInputError(
+                f"Pyright inferred an unsupported Literal type for field {field_name!r} (parameter: function_name)"
+            )
         if type_name not in type_names:
             type_names.append(type_name)
     return " | ".join(type_names)
@@ -262,7 +280,9 @@ def _validate_return_annotation(function: cst.FunctionDef) -> None:
         return
     name = _annotation_name(function.returns.annotation)
     if name not in _DICT_ANNOTATION_NAMES:
-        raise BackendError("convert_to_typeddict only replaces absent or dict/mapping return annotations")
+        raise ToolInputError(
+            "convert_to_typeddict only replaces absent or dict/mapping return annotations (parameter: function_name)"
+        )
 
 
 def _typed_dict_base(
@@ -346,7 +366,7 @@ async def convert_to_typeddict(
     module = source_snapshot.module
     bindings = top_level_bindings(module)
     if typed_dict_name in bindings:
-        raise BackendError(f"Top-level name {typed_dict_name!r} already exists")
+        raise ToolInputError(f"Top-level name {typed_dict_name!r} already exists (parameter: typed_dict_name)")
     function = _top_level_function(module, function_name)
     _validate_return_annotation(function)
 
@@ -365,12 +385,18 @@ async def convert_to_typeddict(
                 field.position.column,
             )
             if type_info is None:
-                raise BackendError(f"Pyright returned no type for field {field.name!r}")
+                raise ToolInputError(
+                    f"Pyright has no type for field {field.name!r}; return an annotated variable instead"
+                    " (parameter: function_name)"
+                )
             annotation = _annotation_from_hover(field.name, type_info.type_string)
             rendered = cst.Module([]).code_for_node(annotation)
             prior = inferred.setdefault(field.name, rendered)
             if prior != rendered:
-                raise BackendError(f"Field {field.name!r} has inconsistent inferred types: {prior!r} and {rendered!r}")
+                raise ToolInputError(
+                    f"Field {field.name!r} has inconsistent inferred types across return branches"
+                    " (parameter: function_name)"
+                )
             annotations.setdefault(field.name, annotation)
 
     base, import_statement = _typed_dict_base(module, bindings)

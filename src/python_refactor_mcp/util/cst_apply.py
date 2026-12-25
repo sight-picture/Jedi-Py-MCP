@@ -29,7 +29,7 @@ from pathlib import Path
 import libcst as cst
 from libcst.metadata import MetadataWrapper
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Position, Range, TextEdit
 from python_refactor_mcp.util.diff import (
     apply_text_edits_atomically,
@@ -51,14 +51,16 @@ class CstSourceSnapshot:
 def parse_module(source: str, file_path: str) -> cst.Module:
     """Parse *source* as a LibCST ``Module`` with file-aware error wrapping.
 
-    Raises ``BackendError`` (not LibCST's native ``ParserSyntaxError``) so the
-    server-level boundary surfaces a uniform error shape across all CST-based
-    tools.
+    Raises ``ToolInputError`` (not LibCST's native ``ParserSyntaxError``): an
+    unparseable file is the caller's input, so every CST-based tool reports the
+    file and the position of the error.
     """
     try:
         return cst.parse_module(source)
     except cst.ParserSyntaxError as exc:
-        raise BackendError(f"Failed to parse {file_path} as Python source: {exc}") from exc
+        raise ToolInputError(
+            f"Failed to parse {file_path} as Python source (line {exc.editor_line}, column {exc.editor_column})"
+        ) from exc
 
 
 def read_cst_source_snapshot(file_path: str) -> CstSourceSnapshot:
@@ -69,7 +71,9 @@ def read_cst_source_snapshot(file_path: str) -> CstSourceSnapshot:
         # Match ``Path.read_text``'s universal-newline behavior while retaining
         # the exact bytes for optimistic-concurrency checks.
         source = source_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    except (FileNotFoundError, OSError, UnicodeError) as exc:
+    except (FileNotFoundError, UnicodeError) as exc:
+        raise ToolInputError(f"Cannot read file for CST transform: {exc}") from exc
+    except OSError as exc:
         raise BackendError(f"Cannot read file for CST transform: {exc}") from exc
 
     return CstSourceSnapshot(

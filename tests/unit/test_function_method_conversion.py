@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import BackendError, ToolInputError
 from python_refactor_mcp.models import Location
 from python_refactor_mcp.tools import refactoring
 from tests.helpers import make_location
@@ -194,7 +194,7 @@ async def test_conversion_rejects_external_references_before_editing(tmp_path: P
         ]
     )
 
-    with pytest.raises(BackendError, match="requires all references"):
+    with pytest.raises(ToolInputError, match="requires all references"):
         await refactoring.convert_function_to_method(
             pyright,
             jedi,
@@ -221,7 +221,7 @@ async def test_conversion_rejects_non_call_reference_before_editing(tmp_path: Pa
         ]
     )
 
-    with pytest.raises(BackendError, match="only supports direct call references"):
+    with pytest.raises(ToolInputError, match="only supports direct call references"):
         await refactoring.convert_function_to_method(
             pyright,
             jedi,

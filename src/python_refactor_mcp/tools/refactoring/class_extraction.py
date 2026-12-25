@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import libcst as cst
 
 from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient
-from python_refactor_mcp.errors import BackendError
+from python_refactor_mcp.errors import ToolInputError
 from python_refactor_mcp.models import RefactorResult
 from python_refactor_mcp.util.cst_apply import apply_cst_transformer
 from python_refactor_mcp.util.shared import validate_identifier
@@ -205,7 +205,9 @@ def _forward_arguments(method: cst.FunctionDef) -> list[cst.Arg]:
     params = method.params
     positional = [*params.posonly_params, *params.params]
     if not positional or positional[0].name.value != "self":
-        raise BackendError(f"Cannot extract method {method.name.value!r}: first parameter must be self")
+        raise ToolInputError(
+            f"Cannot extract method {method.name.value!r}: first parameter must be self (parameter: members)"
+        )
 
     arguments = [cst.Arg(value=cst.Name(param.name.value)) for param in positional[1:]]
     if isinstance(params.star_arg, cst.Param):
@@ -328,12 +330,17 @@ class ExtractClassTransformer(cst.CSTTransformer):
         if not source_classes:
             return updated_node
         if len(source_classes) != 1:
-            raise BackendError(f"Expected exactly one top-level class named {self._source_class!r}")
+            raise ToolInputError(
+                f"Expected exactly one top-level class named {self._source_class!r} (parameter: class_name)"
+            )
         self.class_found = True
 
         bindings = _module_binding_names(updated_node)
         if self._new_class_name in bindings:
-            raise BackendError(f"Cannot create class {self._new_class_name!r}: module binding already exists")
+            raise ToolInputError(
+                f"Cannot create class {self._new_class_name!r}: module binding already exists"
+                " (parameter: new_class_name)"
+            )
 
         source = source_classes[0]
         replacement = self._extract(source)
@@ -347,9 +354,9 @@ class ExtractClassTransformer(cst.CSTTransformer):
 
     def _extract(self, source: cst.ClassDef) -> list[cst.BaseStatement]:
         if source.decorators:
-            raise BackendError("extract_class does not support decorated source classes")
+            raise ToolInputError("extract_class does not support decorated source classes (parameter: class_name)")
         if not isinstance(source.body, cst.IndentedBlock):
-            raise BackendError("extract_class does not support one-line class bodies")
+            raise ToolInputError("extract_class does not support one-line class bodies (parameter: class_name)")
 
         methods: dict[str, list[cst.FunctionDef]] = {}
         constructors: list[cst.FunctionDef] = []
@@ -371,20 +378,21 @@ class ExtractClassTransformer(cst.CSTTransformer):
                         direct_member_names.add(small.target.value)
 
         if "__slots__" in direct_member_names:
-            raise BackendError("extract_class does not support classes declaring __slots__")
+            raise ToolInputError("extract_class does not support classes declaring __slots__ (parameter: class_name)")
         if len(constructors) != 1:
-            raise BackendError("extract_class requires exactly one __init__ method")
+            raise ToolInputError("extract_class requires exactly one __init__ method (parameter: class_name)")
         constructor = constructors[0]
         if constructor.decorators or constructor.asynchronous is not None:
-            raise BackendError("extract_class requires a plain synchronous __init__ method")
+            raise ToolInputError("extract_class requires a plain synchronous __init__ method (parameter: class_name)")
         if not isinstance(constructor.body, cst.IndentedBlock):
-            raise BackendError("extract_class does not support one-line __init__ bodies")
+            raise ToolInputError("extract_class does not support one-line __init__ bodies (parameter: class_name)")
 
         self_visitor = _SelfAttributeVisitor()
         source.body.visit(self_visitor)
         if self._collaborator_attribute in direct_member_names or self._collaborator_attribute in self_visitor.names:
-            raise BackendError(
+            raise ToolInputError(
                 f"Cannot use collaborator attribute {self._collaborator_attribute!r}: member already exists"
+                " (parameter: collaborator_attribute)"
             )
 
         fields_by_name: dict[str, list[cst.Annotation | None]] = {}
@@ -399,44 +407,58 @@ class ExtractClassTransformer(cst.CSTTransformer):
             field_matches = fields_by_name.get(name, [])
             method_matches = methods.get(name, [])
             if field_matches and method_matches:
-                raise BackendError(f"Cannot extract ambiguous member {name!r}: both field and method exist")
+                raise ToolInputError(
+                    f"Cannot extract ambiguous member {name!r}: both field and method exist (parameter: members)"
+                )
             if len(field_matches) > 1:
-                raise BackendError(f"Cannot extract field {name!r}: constructor assigns it more than once")
+                raise ToolInputError(
+                    f"Cannot extract field {name!r}: constructor assigns it more than once (parameter: members)"
+                )
             if len(method_matches) > 1:
-                raise BackendError(f"Cannot extract method {name!r}: class defines it more than once")
+                raise ToolInputError(
+                    f"Cannot extract method {name!r}: class defines it more than once (parameter: members)"
+                )
             if field_matches:
                 if name in direct_member_names:
-                    raise BackendError(f"Cannot extract field {name!r}: a direct class member uses the same name")
+                    raise ToolInputError(
+                        f"Cannot extract field {name!r}: a direct class member uses the same name (parameter: members)"
+                    )
                 selected_fields.append(_FieldPlan(name=name, annotation=field_matches[0]))
             elif method_matches:
                 selected_methods.append(method_matches[0])
             else:
-                raise BackendError(
+                raise ToolInputError(
                     f"Member {name!r} is not a direct constructor field or instance method of {self._source_class!r}"
+                    " (parameter: members)"
                 )
 
         for method in selected_methods:
             if method.name.value.startswith("__") and method.name.value.endswith("__"):
-                raise BackendError(f"Cannot extract special method {method.name.value!r}")
+                raise ToolInputError(f"Cannot extract special method {method.name.value!r} (parameter: members)")
             if method.decorators or method.asynchronous is not None:
-                raise BackendError(
+                raise ToolInputError(
                     f"Cannot extract method {method.name.value!r}: decorated and async methods are unsupported"
+                    " (parameter: members)"
                 )
             _forward_arguments(method)
             safety = _MovedMethodSafetyVisitor()
             method.body.visit(safety)
             unavailable = safety.names - requested
             if unavailable:
-                raise BackendError(
+                raise ToolInputError(
                     f"Cannot extract method {method.name.value!r}: it uses unselected self member(s) "
-                    f"{sorted(unavailable)}"
+                    f"{sorted(unavailable)} (parameter: members)"
                 )
             if safety.uses_bare_self:
-                raise BackendError(f"Cannot extract method {method.name.value!r}: it passes or returns self")
+                raise ToolInputError(
+                    f"Cannot extract method {method.name.value!r}: it passes or returns self (parameter: members)"
+                )
             if safety.uses_super:
-                raise BackendError(f"Cannot extract method {method.name.value!r}: it calls super()")
+                raise ToolInputError(
+                    f"Cannot extract method {method.name.value!r}: it calls super() (parameter: members)"
+                )
             if safety.yields:
-                raise BackendError(f"Cannot extract generator method {method.name.value!r}")
+                raise ToolInputError(f"Cannot extract generator method {method.name.value!r} (parameter: members)")
 
         field_names = {field.name for field in selected_fields}
         insertion_index = _first_relevant_init_statement(constructor.body.body, requested)
@@ -490,18 +512,20 @@ async def extract_class(
 ) -> RefactorResult:
     """Move selected fields and methods into a delegated collaborator class."""
     if not members:
-        raise BackendError("extract_class requires at least one member")
+        raise ToolInputError("extract_class requires at least one member (parameter: members)")
     if len(set(members)) != len(members):
-        raise BackendError("extract_class member names must be unique")
+        raise ToolInputError("extract_class member names must be unique (parameter: members)")
     for member in members:
         validate_identifier(member, "members")
     validate_identifier(class_name, "class_name")
     validate_identifier(new_class_name, "new_class_name")
     if new_class_name == class_name:
-        raise BackendError("new_class_name must differ from class_name")
+        raise ToolInputError("new_class_name must differ from class_name (parameter: new_class_name)")
     validate_identifier(collaborator_attribute, "collaborator_attribute")
     if collaborator_attribute in members:
-        raise BackendError("collaborator_attribute must not also be an extracted member")
+        raise ToolInputError(
+            "collaborator_attribute must not also be an extracted member (parameter: collaborator_attribute)"
+        )
 
     transformer = ExtractClassTransformer(
         class_name,
@@ -511,7 +535,7 @@ async def extract_class(
     )
     edits, files_affected = apply_cst_transformer(file_path, transformer, apply=apply)
     if not transformer.class_found:
-        raise BackendError(f"Top-level class {class_name!r} not found in {file_path}")
+        raise ToolInputError(f"Top-level class {class_name!r} not found in {file_path} (parameter: class_name)")
 
     result = RefactorResult(
         edits=edits,
