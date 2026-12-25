@@ -564,11 +564,12 @@ async def test_convert_to_typeddict_preview_preserves_source(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_convert_to_typeddict_keeps_private_looking_keys_exact(tmp_path: Path) -> None:
-    """A class body would mangle ``__token``; the generated type must keep the literal key and still import."""
+@pytest.mark.parametrize("key", ["__token", "__debug__"])
+async def test_convert_to_typeddict_keeps_keys_a_class_body_cannot_express(tmp_path: Path, key: str) -> None:
+    """A class body mangles ``__token`` and rejects ``__debug__``; the type must keep the key and still import."""
     target = tmp_path / "payloads.py"
     target.write_text(
-        'class Later:\n    pass\n\ndef payload(token, item):\n    return {"__token": token, "name": item}\n',
+        f'class Later:\n    pass\n\ndef payload(token, item):\n    return {{"{key}": token, "name": item}}\n',
         encoding="utf-8",
     )
     pyright = AsyncMock()
@@ -580,7 +581,7 @@ async def test_convert_to_typeddict_keeps_private_looking_keys_exact(tmp_path: P
     namespace: dict[str, object] = {"__name__": "payloads"}
     exec(compile(result.edits[0].new_text, str(target), "exec"), namespace)  # noqa: S102
     payload_type = namespace["Payload"]
-    assert getattr(payload_type, "__required_keys__") == {"__token", "name"}  # noqa: B009
+    assert getattr(payload_type, "__required_keys__") == {key, "name"}  # noqa: B009
 
 
 @pytest.mark.asyncio

@@ -80,8 +80,9 @@ class _ReturnCollector(cst.CSTVisitor):
         self.returns.append(node)
 
 
-def _is_mangled_in_class_body(name: str) -> bool:
-    return name.startswith("__") and not name.endswith("__")
+def _class_body_cannot_express(name: str) -> bool:
+    """Whether a class-body annotation would mangle *name* or refuse to compile."""
+    return name == "__debug__" or (name.startswith("__") and not name.endswith("__"))
 
 
 def _string_literal(value: str) -> cst.SimpleString:
@@ -89,13 +90,14 @@ def _string_literal(value: str) -> cst.SimpleString:
 
 
 def _typed_dict_definition(plan: _TypedDictPlan) -> cst.ClassDef | cst.SimpleStatementLine:
-    """Build the ``TypedDict`` statement, in class form unless that would rename a key.
+    """Build the ``TypedDict`` statement, in class form when it can express every key.
 
-    Python mangles a private-looking name in a class body, so such keys need the
-    functional form. Its field types are string literals: the form evaluates them
-    eagerly, and the statement sits above definitions they may name.
+    A class body mangles a private-looking name and cannot assign ``__debug__``,
+    so such keys need the functional form. Its field types are string literals:
+    the form evaluates them eagerly, and the statement sits above definitions
+    they may name.
     """
-    if not any(_is_mangled_in_class_body(name) for name, _annotation in plan.fields):
+    if not any(_class_body_cannot_express(name) for name, _annotation in plan.fields):
         return cst.ClassDef(
             name=cst.Name(plan.typed_dict_name),
             bases=[cst.Arg(value=plan.base)],
