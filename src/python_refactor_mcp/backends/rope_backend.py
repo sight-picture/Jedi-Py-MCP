@@ -71,7 +71,12 @@ from python_refactor_mcp.models import (
     SignatureOperation,
     TextEdit,
 )
-from python_refactor_mcp.util.def_headers import append_parameter, parameter_def_at, restore_headers
+from python_refactor_mcp.util.def_headers import (
+    append_parameter,
+    definition_name_position,
+    parameter_def_at,
+    restore_headers,
+)
 from python_refactor_mcp.util.diff import (
     apply_text_edits,
     apply_text_edits_atomically,
@@ -1013,13 +1018,12 @@ class RopeBackend:
         matches: list[tuple[int, int]] = []
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == symbol_name:
-                line = node.lineno - 1
-                character = source_lines[line].find(symbol_name, node.col_offset)
-                if character < 0:
+                position = definition_name_position(source_lines, node)
+                if position is None:
                     raise RopeError(
                         f"Cannot anchor top-level definition for symbol '{symbol_name}' in {source_file}"
                     )
-                matches.append((line, character))
+                matches.append(position)
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     if isinstance(target, ast.Name) and target.id == symbol_name:

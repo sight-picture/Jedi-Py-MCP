@@ -1,0 +1,1 @@
+- **Fixed:** Tools that locate a function or class by name no longer land inside the `def` or `class` keyword when the name is a substring of it (for example `def f` or `class s`).
