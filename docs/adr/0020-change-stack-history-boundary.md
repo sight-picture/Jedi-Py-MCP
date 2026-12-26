@@ -30,5 +30,5 @@ Also changed: `rollback_change_stack` clears the redo history.
 
 - Changes rope does not record (they touch only rope-ignored files) are not rolled back.
 - A tool that writes directly to a file the stack never touched is not reverted by rollback.
-- `redo_refactoring` does not make these checks yet.
+- `redo_refactoring` makes the matching checks under ADR 0024.
 - A server restart or workspace retirement drops an open stack and leaves its changes on disk.
