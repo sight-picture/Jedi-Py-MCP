@@ -62,6 +62,7 @@ from rope.refactor.topackage import ModuleToPackage  # type: ignore[import-untyp
 from rope.refactor.usefunction import UseFunction  # type: ignore[import-untyped]
 
 from python_refactor_mcp.backends._threading import caller_abandoned, run_in_thread
+from python_refactor_mcp.backends.rope_project import WorkspaceProject
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import RopeError, ToolInputError
 from python_refactor_mcp.models import (
@@ -880,7 +881,7 @@ class RopeBackend:
 
     def initialize(self) -> None:
         """Create rope project for the configured workspace root."""
-        self._project = Project(
+        self._project = WorkspaceProject(
             str(self._config.workspace_root),
             **cast(Any, self._config.rope_prefs),
         )
@@ -1290,7 +1291,7 @@ class RopeBackend:
                     temp_path.parent.mkdir(parents=True, exist_ok=True)
                     temp_path.write_bytes(content)
 
-                temp_project = Project(str(temp_root), **cast(Any, self._config.rope_prefs))
+                temp_project = WorkspaceProject(str(temp_root),**cast(Any, self._config.rope_prefs))
                 try:
                     for target_relative, planned_symbols in planned_targets:
                         destination_resource = temp_project.get_resource(
@@ -2340,7 +2341,7 @@ class RopeBackend:
 
         def _work() -> RefactorResult:
             project = self._require_project()
-            other_projects = [Project(root) for root in additional_roots]
+            other_projects = [WorkspaceProject(root, **cast(Any, self._config.rope_prefs)) for root in additional_roots]
             try:
                 resource = self._resource_for_path(file_path)
                 offset = self._position_to_offset(file_path, line, character)
