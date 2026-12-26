@@ -12,4 +12,4 @@
 
 ## Evidence
 
-- Pre-existing · L1 · P0 · I3. Source reading only, not reproduced. Needs the inverse of the comparison added for change-stack-commit-rollback-data-loss.
+- Pre-existing · L1 · P0 · I3. Reproduced 2026-12-25: undo, edit by hand, redo replaces the hand edit. Needs the inverse of the comparison added for change-stack-commit-rollback-data-loss.

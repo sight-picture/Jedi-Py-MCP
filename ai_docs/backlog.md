@@ -44,7 +44,6 @@
 
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
-| `rope-multi-project-history-loses-root` | Critical | — | **BLOCKED: D8 approval for history format and replay policy.** **Preserve project identity in Rope undo** — Keep restart from redirecting writes to unrelated files. [type: bug] [source: remediate-20261216] | S | items/rope-multi-project-history-loses-root.md |
 | `redo-overwrites-outside-edits` | Critical | — | **Refuse redo over outside edits** — redo_refactoring can overwrite a file edited after the undo. [type: bug] [source: remediate-20261225] | S | items/redo-overwrites-outside-edits.md |
 
 ## High
@@ -69,9 +68,9 @@
 | `introduce-parameter-body-match-unchecked` | Medium | — | **Check introduce_parameter body matches** — Rope body matching and the default are not verified. [type: bug] [source: remediate-20261225] | M | items/introduce-parameter-body-match-unchecked.md |
 | `inline-async-writes-wrong-await` | Medium | — | **Refuse or fix inlining async functions** — Inline writes await on a plain value. [type: bug] [source: remediate-20261225] | S | items/inline-async-writes-wrong-await.md |
 | `inline-default-breaks-call-sites` | Medium | — | **Keep inline_parameter call sites valid** — Inlined defaults are not imported and star calls are reordered. [type: bug] [source: remediate-20261225] | M | items/inline-default-breaks-call-sites.md |
-| `rope-git-commands-ignore-failures` | Medium | — | **Report failed git moves and deletes** — rope runs git mv and git rm and ignores the exit code. [type: bug] [source: remediate-20261225] | S | items/rope-git-commands-ignore-failures.md |
 | `tool-input-errors-hidden-non-converter` | Medium | — | **Show caller errors from other tools** — Caller refusals raised as backend errors lose their reason. [type: bug] [source: remediate-20261225] | M | items/tool-input-errors-hidden-non-converter.md |
 | `apply-edits-not-undoable` | Medium | — | **Make ordinary applies undoable** — undo_refactoring cannot undo an apply made outside a change stack. [type: bug] [source: remediate-20261225] | M | items/apply-edits-not-undoable.md |
+| `fix-module-names-preview-writes` | Medium | — | **Keep the fix_module_names preview off disk** — Preview applies and reverts renames on disk and clears redo history. [type: bug] [source: remediate-20261225] | M | items/fix-module-names-preview-writes.md |
 
 ## Low
 
@@ -119,6 +118,10 @@
 | `createstub-survives-cancellation` | Low | — | **Stop createstub when the call is cancelled** — The stub subprocess keeps running after cancellation. [type: bug] [source: remediate-20261225] | S | items/createstub-survives-cancellation.md |
 | `type-stub-publication-errors-untyped` | Low | — | **Type stub publication errors** — A full or denied stub root raises a raw OSError. [type: bug] [source: remediate-20261225] | S | items/type-stub-publication-errors-untyped.md |
 | `close-serialization-test-leaks-close` | Low | — | **Isolate the rope close serialization test** — A previous test late close() lands in its patch and fails it. [type: bug] [source: remediate-20261225] | S | items/close-serialization-test-leaks-close.md |
+| `fix-module-names-repeats-file-edits` | Low | — | **Report one edit per file from fix_module_names** — A file touched by several renames gets one full-file edit per rename. [type: bug] [source: remediate-20261225] | S | items/fix-module-names-repeats-file-edits.md |
+| `multi-project-rename-omits-file-operations` | Low | — | **List module moves in multi_project_rename** — A module rename reports no file operations. [type: bug] [source: remediate-20261225] | S | items/multi-project-rename-omits-file-operations.md |
+| `transaction-abort-keeps-ignored-file-edits` | Low | — | **Revert ignored-file edits on transaction abort** — An abort leaves edits to files rope ignores. [type: bug] [source: remediate-20261225] | S | items/transaction-abort-keeps-ignored-file-edits.md |
+| `stack-rollback-transaction-newlines` | Low | — | **Restore line endings on stack rollback** — Rollback loses mixed line endings changed by a transaction. [type: bug] [source: remediate-20261225] | S | items/stack-rollback-transaction-newlines.md |
 
 ## Defer
 
