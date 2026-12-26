@@ -62,6 +62,8 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 
 ## Refactoring (42)
 
+Rename and move tools refuse (`ToolInputError`, nothing written, preview too) a destination that is an existing file, folder, link or module name; case-only renames are allowed. The server runs no version-control program, so moves are not staged. See [ADR 0023](adr/0023-rope-moves-never-overwrite.md).
+
 | Tool | Purpose | Returns |
 |---|---|---|
 | `prepare_rename` | Validate whether rename is allowed at a position. | `PrepareRenameResult \| None` |
@@ -145,7 +147,7 @@ History is kept in memory per loaded workspace. A server restart, `restart_serve
 | Tool | Purpose | Returns |
 |---|---|---|
 | `undo_refactoring` | Undo the last N refactoring operations via Rope history; refused if files changed since, or past an open change stack. | `RefactorResult` |
-| `redo_refactoring` | Redo the last N undone refactoring operations. | `RefactorResult` |
+| `redo_refactoring` | Redo the last N undone refactoring operations; refused if a destination is now taken. | `RefactorResult` |
 | `get_refactoring_history` | Return the current Rope refactoring history stack. | `list[HistoryEntry]` |
 | `begin_change_stack` | Start grouping refactorings; each still writes at once. | `str` |
 | `commit_change_stack` | Keep the stack's changes as one undo step; writes no file. | `RefactorResult` |

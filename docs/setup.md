@@ -163,6 +163,7 @@ Other runtime discovery:
 - `PYTHON_REFACTOR_MCP_TOOL_PROFILE` selects `refactoring` (default) or the read-only `analysis` surface. Unknown values fail startup.
 - `MAX_WORKSPACES` sets the positive-integer workspace cache limit (default `3`). Invalid values fail startup with a configuration error. An evicted workspace that still serves a request keeps running until that request ends, so loaded workspaces may briefly exceed the limit.
 - Rope preferences come from rope's defaults, the user-level `pytool.toml` (`[tool.rope]`) and server defaults in `config.py`. Project rope settings (`.ropeproject/config.py`, `[tool.rope]` in `pyproject.toml`) are ignored, and `.ropeproject/` is neither read nor created. Undo/redo history lasts only while the workspace stays loaded: a restart or eviction past `MAX_WORKSPACES` loses it. See [ADR 0022](adr/0022-rope-ignores-workspace-configuration.md).
+- Rope runs no version-control program: moved, created and removed files are not staged. Run `git add -A` (or the equivalent) yourself. See [ADR 0023](adr/0023-rope-moves-never-overwrite.md).
 
 For an analysis-only PowerShell session:
 

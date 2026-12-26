@@ -14,7 +14,7 @@ Purpose: compact architecture reference for AI contributors.
 | Pyright LSP backend | `src/python_refactor_mcp/backends/pyright_lsp.py` | `PyrightLSPClient` | `tests/unit/`, `tests/integration/` |
 | Jedi backend | `src/python_refactor_mcp/backends/jedi_backend.py` | `JediBackend` | `tests/unit/` |
 | rope backend | `src/python_refactor_mcp/backends/rope_backend.py` | `RopeBackend` | `tests/unit/` |
-| rope project (no workspace settings or saved data) | `src/python_refactor_mcp/backends/rope_project.py` | `WorkspaceProject` | `tests/unit/test_rope_workspace_trust.py` |
+| rope project and tree rules (no workspace settings or saved data, no version control, no overwrite) | `src/python_refactor_mcp/backends/rope_project.py` | `WorkspaceProject`, `require_free_destinations` | `tests/unit/test_rope_workspace_trust.py`, `tests/unit/test_rope_move_safety.py` |
 | Shared backend threading helper | `src/python_refactor_mcp/backends/_threading.py` | `run_in_thread` | `tests/unit/` |
 | LibCST apply foundation | `src/python_refactor_mcp/util/cst_apply.py` | CST apply/codemod helpers | `tests/unit/` |
 | Tool orchestration | `src/python_refactor_mcp/tools/analysis/`, `.../navigation/`, `.../refactoring/`, `.../search/`, `.../metrics/`, `.../composite.py` | per-category tool implementations | `tests/unit/`, `tests/contract/` |
