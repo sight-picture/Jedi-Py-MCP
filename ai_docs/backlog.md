@@ -44,7 +44,6 @@
 
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
-| `redo-overwrites-outside-edits` | Critical | — | **Refuse redo over outside edits** — redo_refactoring can overwrite a file edited after the undo. [type: bug] [source: remediate-20261225] | S | items/redo-overwrites-outside-edits.md |
 
 ## High
 
@@ -122,6 +121,7 @@
 | `multi-project-rename-omits-file-operations` | Low | — | **List module moves in multi_project_rename** — A module rename reports no file operations. [type: bug] [source: remediate-20261225] | S | items/multi-project-rename-omits-file-operations.md |
 | `transaction-abort-keeps-ignored-file-edits` | Low | — | **Revert ignored-file edits on transaction abort** — An abort leaves edits to files rope ignores. [type: bug] [source: remediate-20261225] | S | items/transaction-abort-keeps-ignored-file-edits.md |
 | `stack-rollback-transaction-newlines` | Low | — | **Restore line endings on stack rollback** — Rollback loses mixed line endings changed by a transaction. [type: bug] [source: remediate-20261225] | S | items/stack-rollback-transaction-newlines.md |
+| `rename-fails-on-latin1-importer` | Low | — | **Rename through a latin-1 importer** — rename_symbol fails when an importer is latin-1 with a coding cookie. [type: bug] [source: remediate-20261225] | S | items/rename-fails-on-latin1-importer.md |
 
 ## Defer
 
