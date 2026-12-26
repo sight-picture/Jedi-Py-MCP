@@ -147,7 +147,7 @@ History is kept in memory per loaded workspace. A server restart, `restart_serve
 | Tool | Purpose | Returns |
 |---|---|---|
 | `undo_refactoring` | Undo the last N refactoring operations via Rope history; refused if files changed since, or past an open change stack. | `RefactorResult` |
-| `redo_refactoring` | Redo the last N undone refactoring operations; refused if a destination is now taken. | `RefactorResult` |
+| `redo_refactoring` | Redo the last N undone refactoring operations; refused if a destination is now taken or replaying would destroy or half-apply a change made since the undo. | `RefactorResult` |
 | `get_refactoring_history` | Return the current Rope refactoring history stack. | `list[HistoryEntry]` |
 | `begin_change_stack` | Start grouping refactorings; each still writes at once. | `str` |
 | `commit_change_stack` | Keep the stack's changes as one undo step; writes no file. | `RefactorResult` |

@@ -1664,7 +1664,7 @@ async def undo_refactoring(ctx: Context, count: HistoryCount = 1, root_path: Wor
 
 
 async def redo_refactoring(ctx: Context, count: HistoryCount = 1, root_path: WorkspaceRootPath = None) -> RefactorResult:
-    """Redo previously undone refactoring operations. Uses Rope history. Acts immediately — no preview; there is no apply parameter. Related: undo_refactoring, get_refactoring_history."""
+    """Redo previously undone refactoring operations. Uses Rope history. Refused, writing nothing, when a destination is taken or replaying would destroy or half-apply a change made since the undo. Acts immediately — no preview; there is no apply parameter. Related: undo_refactoring, get_refactoring_history."""
     app = get_current_backends()
     result = await app.rope.redo(count)
     _LOGGER.debug("redo_refactoring count=%s", count)

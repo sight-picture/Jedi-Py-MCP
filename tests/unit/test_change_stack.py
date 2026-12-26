@@ -392,3 +392,98 @@ async def test_revert_refuses_when_a_move_cannot_be_undone(tmp_path: Path, rever
     assert _tree(tmp_path) == damaged
     if revert != "commit_then_undo":
         await backend.commit_change_stack()  # the refused stack is still open
+
+
+async def _entry(backend: RopeBackend, path: Path, new_name: str) -> None:
+    """Rename the first name in *path* as one history entry."""
+    await backend.begin_change_stack()
+    await backend.rename(str(path), 0, 0, new_name, apply=True)
+    await backend.commit_change_stack()
+
+
+async def _rename_a(backend: RopeBackend, root: Path) -> None:
+    await _entry(backend, root / "a.py", "count")
+
+
+async def _rename_b(backend: RopeBackend, root: Path) -> None:
+    await _entry(backend, root / "b.py", "two")
+
+
+async def _package_a_module(backend: RopeBackend, root: Path) -> None:
+    await backend.module_to_package(str(root / "mod.py"), apply=True)
+
+
+async def _generate_in_package(backend: RopeBackend, root: Path) -> None:
+    await backend.generate_code(str(root / "u.py"), 1, 4, "module", apply=True)
+
+
+_TWO = {"a.py": _SRC, "b.py": b"other = 1\n"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "steps", "damage"),
+    [
+        pytest.param(_TWO, [_rename_a], lambda root: _append(root / "a.py", b"# mine\n"), id="hand-edit"),
+        pytest.param(
+            _TWO, [_rename_a, _rename_b], lambda root: _append(root / "b.py", b"# mine\n"), id="later-entry-edited",
+        ),
+        pytest.param(
+            {"mod.py": _SRC}, [_package_a_module], lambda root: (root / "mod.py").unlink(), id="move-source-deleted",
+        ),
+        pytest.param(
+            {**_TWO, "pkg/__init__.py": b"", "u.py": b"import pkg\npkg.newmod\n"},
+            [_rename_a, _generate_in_package],
+            lambda root: shutil.rmtree(root / "pkg"),
+            id="created-file-folder-removed",
+        ),
+    ],
+)
+async def test_redo_refuses_over_outside_changes(
+    tmp_path: Path, files: dict[str, bytes], steps: list[_Step], damage: Callable[[Path], object],
+) -> None:
+    """Redo writes nothing when any redone entry would overwrite, recreate or half-apply over an outside change."""
+    backend = _project(tmp_path, files)
+    for step in steps:
+        await step(backend, tmp_path)
+    done = _tree(tmp_path)
+    await backend.undo(len(steps))
+    undone = _tree(tmp_path)
+    damage(tmp_path)
+    damaged = _tree(tmp_path)
+
+    with pytest.raises(ToolInputError, match="nothing was redone"):
+        await backend.redo(len(steps))
+    assert _tree(tmp_path) == damaged
+
+    for name, data in undone.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+    await backend.redo(len(steps))  # the refused entries are still there
+    assert _tree(tmp_path) == done
+
+
+async def _same_file_twice(backend: RopeBackend, root: Path) -> None:
+    await _entry(backend, root / "a.py", "first")
+    await _entry(backend, root / "a.py", "second")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "step", "count"),
+    [
+        pytest.param({"a.py": b"value = 1\r\nprint(value)\nz = 2\r"}, _same_file_twice, 2, id="same-file-mixed-eol"),
+        pytest.param(_IMPORTED, _case_only_module_rename, 1, id="case-only-rename"),
+    ],
+)
+async def test_redo_replays_untouched_history(tmp_path: Path, files: dict[str, bytes], step: _Step, count: int) -> None:
+    backend = _project(tmp_path, files)
+    await step(backend, tmp_path)
+    done = _tree(tmp_path)
+    await backend.undo(count)
+
+    await backend.redo(count)
+
+    assert {name: data.splitlines() for name, data in _tree(tmp_path).items()} == {
+        name: data.splitlines() for name, data in done.items()
+    }

@@ -144,9 +144,9 @@ def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
     Undo writes back each change's earlier text, moves resources back and removes created
     folders with their whole tree. That destroys nothing only while every file still holds
     what the entries left there (between two entries too), every moved or created path is
-    still there, every moved-from path is free inside a folder that still exists, and every
-    created folder holds only what the entries put in it. A missing path would otherwise
-    fail the undo part way through.
+    still there, every moved-from or removed path is free inside a folder that still exists,
+    and every created folder holds only what the entries put in it. A missing path would
+    otherwise fail the undo part way through. Redo passes :func:`_inverse_changes`.
     """
     expected: dict[str, str] = {}
     created: dict[str, Any] = {}  # created folder -> the rope project that owns it
@@ -179,6 +179,7 @@ def _changed_since_recorded(entries: Sequence[Any]) -> list[str]:
             expected = {key: text for key, text in expected.items() if not is_within(key, path)}
             created = {key: owner for key, owner in created.items() if not is_within(key, path)}
             placed = {key for key in placed if not is_within(key, path)}
+            vacated = {old for old in vacated if not is_within(old, path)} | {path}
 
     for path, text in expected.items():
         file = Path(path)
@@ -229,13 +230,30 @@ def _unrecorded_entries(folder: str, project: Any, created: dict[str, Any], plac
     return found
 
 
-def _require_unchanged(entries: Sequence[Any], tool: str, remedy: str) -> None:
+def _inverse_changes(entries: Sequence[Any]) -> list[Any]:
+    """Return the changes that reverse *entries*, given in the order they are about to run.
+
+    Redoing entries is safe exactly when undoing their inverse is. rope cannot undo a
+    removal, so no undone entry holds one.
+    """
+    inverse: list[Any] = []
+    for leaf in reversed([leaf for entry in entries for leaf in basic_changes(entry)]):
+        if isinstance(leaf, ChangeContents):
+            inverse.append(ChangeContents(leaf.resource, leaf.old_contents, leaf.new_contents))
+        elif isinstance(leaf, MoveResource):
+            inverse.append(MoveResource(leaf.new_resource, leaf.resource.path, exact=True))
+        else:
+            inverse.append(RemoveResource(leaf.resource))
+    return inverse
+
+
+def _require_unchanged(entries: Sequence[Any], tool: str, outcome: str, remedy: str) -> None:
     """Refuse *tool* before it writes anything when undoing *entries* would destroy later work."""
     unsafe = _changed_since_recorded(entries)
     if unsafe:
         raise ToolInputError(
             f"{tool}: changed outside the recorded refactorings: {', '.join(unsafe[:5])}"
-            f"{f' and {len(unsafe) - 5} more' if len(unsafe) > 5 else ''}; nothing was reverted. {remedy}"
+            f"{f' and {len(unsafe) - 5} more' if len(unsafe) > 5 else ''}; nothing was {outcome}. {remedy}"
         )
 
 
@@ -1966,7 +1984,9 @@ class RopeBackend:
                     f"undo_refactoring: nothing to undo for count={count}; "
                     f"the undo history holds {available} operation(s)"
                 )
-            _require_unchanged(history.undo_list[-count:], "undo_refactoring", "Restore those paths first.")
+            _require_unchanged(
+                history.undo_list[-count:], "undo_refactoring", "reverted", "Restore those paths first.",
+            )
             for _ in range(count):
                 history.undo()
             return RefactorResult(
@@ -1986,7 +2006,11 @@ class RopeBackend:
                     f"redo_refactoring: nothing to redo for count={count}; "
                     f"the redo history holds {available} operation(s)"
                 )
-            require_free_destinations(*reversed(history.redo_list[-count:]))
+            redone = history.redo_list[-count:][::-1]  # in the order rope runs them
+            require_free_destinations(*redone)
+            _require_unchanged(
+                _inverse_changes(redone), "redo_refactoring", "redone", "Restore those paths first.",
+            )
             for _ in range(count):
                 history.redo()
             return RefactorResult(
@@ -2087,6 +2111,7 @@ class RopeBackend:
             _require_unchanged(
                 history.undo_list[mark:],
                 "rollback_change_stack",
+                "reverted",
                 "Restore those paths, or call commit_change_stack to keep the current files.",
             )
             try:
