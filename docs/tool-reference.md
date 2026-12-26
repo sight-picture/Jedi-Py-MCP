@@ -140,6 +140,8 @@ letter. See [ADR 0011](adr/0011-reject-unc-and-device-paths.md).
 
 ## History and Change Management (6)
 
+History is kept in memory per loaded workspace. A server restart, `restart_server`, or eviction of the workspace (more than `MAX_WORKSPACES`, default 3, in use) loses it.
+
 | Tool | Purpose | Returns |
 |---|---|---|
 | `undo_refactoring` | Undo the last N refactoring operations via Rope history; refused if files changed since, or past an open change stack. | `RefactorResult` |
