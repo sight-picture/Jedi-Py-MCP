@@ -13,4 +13,4 @@
 
 ## Evidence
 
-- Pre-existing · L1 · P2 · I5. Probed by the first change-stack planner (2026-12-25).
+- Pre-existing · L1 · P2 · I5. Probed by the first change-stack planner (2026-12-25); a plain text-only rename leaves get_refactoring_history empty (rope-moves implementer, 2026-12-26).
