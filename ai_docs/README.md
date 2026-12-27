@@ -1,72 +1,80 @@
 # AI Docs Index
-<!-- purpose: Canonical routing map for AI-facing documentation. -->
+<!-- purpose: Routing index for agent references, reusable prompts and retained work artifacts. -->
 
-Purpose: canonical routing map for AI-facing documentation.
+Bootstrap order: `../AGENTS.md`. Use the task map below for selective loading.
 
-## Active Canonical Set
+## Read by task
 
-- `../AGENTS.md`: bootstrap order and canonical ownership map
-- `../CLAUDE.md`: bootstrap alignment for Claude-style sessions
-- `../.github/copilot-instructions.md`: behavior guardrails and policy pointers
-- `../CI_POLICY.md`: validation and merge-gating policy
-- `planning_index.md`: planning router and next-step protocol
-- `workflow.md`: branch/worktree/PR execution flow
-- `runtime.md`: verified environment and command facts
-- `backlog.md`: open follow-up work only (sync after closing items — see its `## Agent contract`)
-- `../.cursor/rules/operational-essentials.md`: compact reminder layer aligned with workflow
+| Task | Read first |
+|---|---|
+| Next step / local open work | `planning_index.md`, then `backlog.md` |
+| Source layout and entry points | `architecture.md` |
+| Build, test, run, lint, package | `runtime.md`; human prerequisites in `../docs/setup.md` |
+| Session workflow / closure | `workflow.md`, `../CI_POLICY.md` |
+| Tools, profiles and examples | `domains/python-refactor/reference.md` |
+| Tests and fixtures | `references/testing.md` |
+| Release / reinstall | `procedures/release-handoff.md` |
+| Explicit cross-project request | Named external context; no local ecosystem router |
 
-Read order is defined by `../AGENTS.md`.
+## Top-level anchors
 
-## Preferred Active References
+| Document | Purpose |
+|---|---|
+| [architecture.md](architecture.md) | Source Code Map, entry points, runtime flow and backend roles |
+| [backlog.md](backlog.md) | Open rows and canonical links to every current item detail |
+| [planning_index.md](planning_index.md) | Scope-sensitive next-step router |
+| [workflow.md](workflow.md) | Branch/worktree/PR workflow and batched backlog closure |
+| [runtime.md](runtime.md) | Environment, runner, configuration and distribution facts |
 
-- `architecture.md`: compact system architecture reference
-- `domains/python-refactor/reference.md`: domain-specific entry point and authoritative tool count
-- `domains/python-refactor/mcp-checklist.md`: MCP best-practice checklist and prompt-example template
-- `domains/python-refactor/tool-prompt-bank/README.md`: per-tool Goal/Validation/Chaining prompt triples, split into 3 category files
-- `references/mcp_best_practices/README.md`: general MCP server best practices reference, split into 4 topic files
-- `references/testing.md`: stable test strategy and command reference
-- `references/tooling/python.md`: Python/runtime tooling reference
-- `prompts/deep-review-refactor.md`: reusable deep code review + MCP audit prompt (keep updated with tool surface)
-- `procedures/release-handoff.md`: repeatable handoff sequence
+## Cross-cutting references
 
-## Project Map
+| Document | Purpose |
+|---|---|
+| [Domain reference](domains/python-refactor/reference.md) | Complete catalog, bounded profiles, workflows and model fields |
+| [MCP checklist](domains/python-refactor/mcp-checklist.md) | MCP quality checks and prompt-triple format |
+| [Tool prompt-bank index](domains/python-refactor/tool-prompt-bank/README.md) | Navigation/analysis, refactoring and search/metrics prompt files |
+| [Testing](references/testing.md) | Test layout, fixtures and behavioral validation |
+| [Python tooling](references/tooling/python.md) | Interpreter/runtime tooling |
+| [MCP best-practices index](references/mcp_best_practices/README.md) | Four topic references and their scope |
 
-- `../src/python_refactor_mcp/server.py`: MCP server lifecycle (`build_server`, `workspace_lifespan`), instructions, entrypoint
-- `../src/python_refactor_mcp/tool_registry.py`: the single `TOOL_RECORDS` catalog (every tool delegate) and profile policy
-- `../src/python_refactor_mcp/tool_runtime.py`: request-scoped backend resolution and error boundary
-- `../src/python_refactor_mcp/config.py`: runtime config discovery
-- `../src/python_refactor_mcp/models.py`: shared response models
-- `../src/python_refactor_mcp/backends/pyright_lsp.py`: Pyright LSP backend
-- `../src/python_refactor_mcp/backends/jedi_backend.py`: Jedi fallback backend
-- `../src/python_refactor_mcp/backends/rope_backend.py`: rope refactoring backend
-- `../src/python_refactor_mcp/util/lsp_client.py`: LSP transport client
-- `../src/python_refactor_mcp/util/diff.py`: text edit and atomic write helpers
-- `../src/python_refactor_mcp/tools/`: tool modules
-- `../tests/unit/`: current automated coverage
-- `../tests/contract/`: MCP protocol compliance coverage
-- `../tests/integration/`: transport and end-to-end coverage
+## Procedures
 
-## Work Artifacts
+| Document | Purpose |
+|---|---|
+| [Release handoff](procedures/release-handoff.md) | Repeatable release and operator handoff steps |
 
-- `items/`: per-row backlog detail (Anchors/Acceptance/Evidence/Context). One file per open `backlog.md` row; deleted with the row on ship.
-- `plans/`: timestamped sweep and remediation trees owned by `/reconcile-plans`. Not a routing target — read via `planning_index.md`.
-- `audits/`: dated point-in-time audit output. Retention: latest 3.
-- `reports/`: dated point-in-time analysis output. Retention: latest 3.
-- `archive/plans/`: completed plan trees archived after 30 days stable. Historical only.
+## Reusable prompts
 
-## Read By Task
+| Document | Purpose |
+|---|---|
+| [Deep review](prompts/deep-review-refactor.md) | Code review/refactoring and MCP behavior audit |
+| [Remediation addenda](prompts/backlog-sweep-addenda.md) | Legacy repo-specific automation facts pending canonical fact staging |
 
-- Next-step or planning question: `planning_index.md` then `backlog.md`
-- Build, test, run, package, or validation command: `runtime.md`
-- Branching, validation flow, or handoff process: `workflow.md` and `../CI_POLICY.md`
-- Tool surface, workflows, and MCP domain details: `domains/python-refactor/reference.md`
-- Testing expectations and commands: `references/testing.md`
+## Archive
 
-## Organization Rules
+Independent investigations remain until explicit same-target supersession; deletion requires approval. Rotating audit output retains the latest three runs.
 
-- Keep active docs current-state only.
-- Keep unfinished work in `backlog.md` only.
-- Historical rationale, audits, and one-off analyses are preserved in git history only.
-- Files marked with `<!-- KEEP THIS FILE -->` are reusable assets — update them, never delete them.
-- Keep scratch/session artifacts outside `ai_docs` (for example `.ai-scratch/`).
-- Use one canonical owner per concern and link instead of duplicating policy.
+| Document | Purpose |
+|---|---|
+| [Upgrade eligibility](reports/upgrade-eligibility-2026-05-27.md) | Independent historical dependency investigation |
+| [Intent-search report](reports/2026-11-21-intent-search/README.md) | Prototype measurements, companion data and limits |
+| [June tools audit](audits/20260619-2130/02_mcp_tools.md) | Point-in-time tool audit |
+| [September surface detection](audits/20260923-2310/_surfaces.md) | Audit launch and environment facts |
+| [September inventory](audits/20260923-2310/01_inventory_mcp.md) | MCP surface inventory |
+| [September tools](audits/20260923-2310/02_mcp_tools.md) | Tool findings |
+| [September resources](audits/20260923-2310/03_mcp_resources.md) | Resource findings |
+| [September prompts](audits/20260923-2310/04_mcp_prompts.md) | Prompt findings |
+| [September schemas](audits/20260923-2310/05_mcp_schemas.md) | Schema findings |
+| [September manifest](audits/20260923-2310/06_mcp_manifest.md) | Manifest findings |
+| [September parity](audits/20260923-2310/07_mcp_parity.md) | Profile/catalog parity findings |
+| `archive/plans/` | Three historical trees; entry points and closure provenance are indexed by backlog Refs |
+
+## Related root files
+
+- `../AGENTS.md`: bootstrap and measured Validation runtime.
+- `../CLAUDE.md`: Claude import.
+- `../CI_POLICY.md`: merge and validation policy.
+- `../.github/copilot-instructions.md`: implementation quality/safety.
+- `../.cursor/rules/operational-essentials.md`: reminder layer.
+- Keep scratch/session artifacts in the session's absolute scratchpad outside the repository.
+- Update this index when agent docs change; use linked sub-indexes and backlog detail pointers rather than duplicate content.

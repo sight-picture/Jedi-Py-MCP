@@ -21,7 +21,10 @@ The MCP governance model establishes these core principles (from modelcontextpro
 ## 2. Server Architecture
 
 ### Single Responsibility
-Each MCP server should have one clear, well-defined purpose. This enables independent scaling, failure isolation, and clear ownership boundaries. Avoid the "kitchen sink" anti-pattern of mixing multiple domains and auth boundaries in one server.
+
+- Each MCP server should have one clear, well-defined purpose.
+- This enables independent scaling, failure isolation, and clear ownership boundaries.
+- Avoid the "kitchen sink" anti-pattern of mixing multiple domains and auth boundaries in one server.
 
 ### Layered Architecture
 Separate concerns into distinct layers:
@@ -51,7 +54,10 @@ Design top-down from user workflows, not bottom-up from API endpoints. Combine m
 **Cautionary example (Block):** v1 of their Linear MCP had 30+ granular tools mirroring GraphQL endpoints, requiring 4-6 chained calls for simple questions. v3 collapsed to two universal query tools.
 
 ### Tool Count
-More tools do not always lead to better outcomes. LLMs become unreliable when exposed to more than 30-40 tools. Consider progressive discovery or semantic search patterns for large tool sets.
+
+- More tools do not always lead to better outcomes.
+- LLMs become unreliable when exposed to more than 30-40 tools.
+- Consider progressive discovery or semantic search patterns for large tool sets.
 
 ### Four Key Design Patterns (Klavis AI)
 

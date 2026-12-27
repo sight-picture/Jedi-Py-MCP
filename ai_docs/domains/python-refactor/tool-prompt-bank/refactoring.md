@@ -1,8 +1,9 @@
 # Tool Prompt Bank — Refactoring (apply-gated)
 <!-- purpose: Goal / Validation / Chaining prompt triple per tool for the Refactoring (apply-gated) categories. -->
 
-Format defined in `../mcp-checklist.md` §E. Tool contracts are canonical in `../reference.md`.
-Index: `README.md`.
+- Format defined in `../mcp-checklist.md` §E.
+- Tool contracts are canonical in `../reference.md`.
+- Index: `README.md`.
 
 ## Refactoring (apply-gated)
 
@@ -175,6 +176,6 @@ Index: `README.md`.
   - Validation: "Run `apply_type_annotations` on a fully-annotated file and confirm zero edits with description `No inferable type annotations found`."
   - Chaining: "Call `get_type_coverage` for a baseline, run `apply_type_annotations` with `apply=true`, then re-call `get_type_coverage` and report the coverage delta."
 - `apply_code_action`:
-  - Goal: "Run `apply_code_action` for a quick-fix at a diagnostic and return the resulting text edits."
-  - Validation: "Run `apply_code_action` with an unknown action id and show the not-found error."
-  - Chaining: "Call `get_diagnostics`, pick an action from its `relatedActions`, then `apply_code_action`."
+  - Goal: "List `available_actions` with `apply_code_action`, then pass the chosen `action_title` with `apply=false` and return its proposed edits."
+  - Validation: "First list a nonempty `available_actions` set; at that position pass an unmatched `action_title` and show its `ToolInputError`."
+  - Chaining: "Call `get_diagnostics`, list actions at the diagnostic position, preview the chosen title, then repeat that title with `apply=true` and recheck diagnostics."

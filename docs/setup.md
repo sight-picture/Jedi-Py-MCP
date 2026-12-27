@@ -108,7 +108,7 @@ just build-onefile    # single-file executable
 Use the task runner when you want the supported command surface:
 
 ```powershell
-just validate   # lint + pyright + unit tests
+just validate   # changelog + lint + converter format + pyright + unit/contract tests
 just ci         # mirrors .github/workflows/ci.yml
 just --list     # show all available recipes
 ```

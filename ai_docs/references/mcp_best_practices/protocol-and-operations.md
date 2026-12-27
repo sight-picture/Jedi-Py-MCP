@@ -30,7 +30,10 @@ If the user controls the machine the server runs on, use **stdio**. Otherwise, u
 - Replaced by Streamable HTTP in 2025-03-26 spec
 
 ### Backward Compatibility Detection
-POST an InitializeRequest to the server URL: if it succeeds, assume Streamable HTTP. If 400/404/405, issue GET expecting SSE stream. When the endpoint event arrives, assume legacy HTTP+SSE.
+
+- POST an InitializeRequest to the server URL: if it succeeds, assume Streamable HTTP.
+- If 400/404/405, issue GET expecting SSE stream.
+- When the endpoint event arrives, assume legacy HTTP+SSE.
 
 ### Gateway Pattern
 Many production architectures use both transports: stdio locally for file system access, connecting upstream to Streamable HTTP servers for cloud capabilities.

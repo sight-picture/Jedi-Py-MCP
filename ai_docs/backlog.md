@@ -12,12 +12,12 @@
 | | |
 |---|---|
 | **Scope** | This file lists unfinished work only. It is not a changelog. |
-| **MUST** | Remove or update backlog rows when work ships; do it in the same PR or an immediate follow-up. Closing a row also deletes its `ai_docs/items/<id>.md` — use `/close-backlog-rows`, which does both atomically. |
+| **MUST** | After implementation merges, close rows in a batched trailing documentation-only PR per round. Use `backlog.mjs close` to remove each row and its detail atomically. |
 | **MUST** | End implementation plans with a final todo: `backlog: sync ai_docs/backlog.md`. |
 | **MUST** | Use stable, kebab-case `id` values per open row. |
 | **MUST** | Keep the `do` cell **slim** — a bold title + one concrete next deliverable + `[type: …]` + `[source: …]` tags (≤~250 chars). Enough to triage, not to implement. |
 | **MUST** | Spill implementation detail (`Anchors:`, acceptance criteria, long-form evidence) to `ai_docs/items/<id>.md` for any **code-touching row**, and point the `detail` cell at it. Seed it from the doc-audit template at `~/.claude/skills/doc-audit/templates/items.md`. Pure-prose rows (Defer rationale, decision notes) may stay inline with `detail: —`. |
-| **MUST** | Set `size` per row: `S` (≤1 prod file) / `M` (2–4 prod files) / `L` (>4 prod files or >1 regression shape). `L` is a **split-candidate** — split it into per-slice children before planning against it. >3 test files is also a split-candidate. |
+| **MUST** | Set `size`: `S` (≤1 production file), `M` (2–4), `L` (>4 production files, >6 test files or >1 regression shape). Re-vet large rows; split distinct mechanisms or regression shapes, never file count alone. Keep one mechanism across many files together. |
 | **MUST** | Keep `deps` to backlog row ids or `—` (`none` ≡ `—`). A dep id matching a live open row = this row is blocked; an id absent from the backlog = satisfied (open-work-only). |
 | **MUST NOT** | Add `Completed`, `Shipped`, `Done`, `History`, or `Changelog` sections. Git is the archive. |
 | **MUST NOT** | Leave done items in the open table. |
@@ -70,6 +70,7 @@
 | `tool-input-errors-hidden-non-converter` | Medium | — | **Show caller errors from other tools** — Caller refusals raised as backend errors lose their reason. [type: bug] [source: remediate-20261225] | M | items/tool-input-errors-hidden-non-converter.md |
 | `apply-edits-not-undoable` | Medium | — | **Make ordinary applies undoable** — undo_refactoring cannot undo an apply made outside a change stack. [type: bug] [source: remediate-20261225] | M | items/apply-edits-not-undoable.md |
 | `fix-module-names-preview-writes` | Medium | — | **Keep the fix_module_names preview off disk** — Preview applies and reverts renames on disk and clears redo history. [type: bug] [source: remediate-20261225] | M | items/fix-module-names-preview-writes.md |
+| `runner-operand-preservation` | Medium | — | **Preserve caller-supplied runner arguments** — Keep valid workspace paths and other recipe operands unchanged across shell transport. [type: bug] [source: doc-audit-20261226] | S | items/runner-operand-preservation.md |
 
 ## Low
 
@@ -122,6 +123,8 @@
 | `transaction-abort-keeps-ignored-file-edits` | Low | — | **Revert ignored-file edits on transaction abort** — An abort leaves edits to files rope ignores. [type: bug] [source: remediate-20261225] | S | items/transaction-abort-keeps-ignored-file-edits.md |
 | `stack-rollback-transaction-newlines` | Low | — | **Restore line endings on stack rollback** — Rollback loses mixed line endings changed by a transaction. [type: bug] [source: remediate-20261225] | S | items/stack-rollback-transaction-newlines.md |
 | `rename-fails-on-latin1-importer` | Low | — | **Rename through a latin-1 importer** — rename_symbol fails when an importer is latin-1 with a coding cookie. [type: bug] [source: remediate-20261225] | S | items/rename-fails-on-latin1-importer.md |
+| `transaction-snapshot-read-failure` | Low | — | **Reject failed transaction snapshots** — Surface original-source read failures before applying; never fabricate an empty original. [type: bug] [source: doc-audit-20261226] | S | items/transaction-snapshot-read-failure.md |
+| `intent-benchmark-runner` | Low | — | **Expose the existing intent benchmark** — Add a documented recipe preserving its explicit workspace/output arguments. [type: feature] [source: doc-audit-20261226] | S | items/intent-benchmark-runner.md |
 
 ## Defer
 

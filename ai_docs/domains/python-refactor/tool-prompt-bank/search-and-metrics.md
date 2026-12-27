@@ -1,8 +1,9 @@
 # Tool Prompt Bank — Search, Metrics & Infrastructure
 <!-- purpose: Goal / Validation / Chaining prompt triple per tool for the Search, Metrics & Infrastructure categories. -->
 
-Format defined in `../mcp-checklist.md` §E. Tool contracts are canonical in `../reference.md`.
-Index: `README.md`.
+- Format defined in `../mcp-checklist.md` §E.
+- Tool contracts are canonical in `../reference.md`.
+- Index: `README.md`.
 
 ## Search
 
