@@ -142,7 +142,7 @@ Rename and move tools refuse (`ToolInputError`, nothing written, preview too) a 
 
 ## History and Change Management (6)
 
-History is kept in memory per loaded workspace. A server restart, `restart_server`, or eviction of the workspace (more than `MAX_WORKSPACES`, default 3, in use) loses it.
+History is kept in memory per loaded workspace. A server-process restart or workspace eviction (more than `MAX_WORKSPACES`, default 3, in use) loses it; `restart_server` restarts only Pyright and preserves the loaded workspace's Rope history.
 
 | Tool | Purpose | Returns |
 |---|---|---|

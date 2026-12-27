@@ -53,7 +53,7 @@ Scope: session workflow, task scoping, branching, worktrees, PR handling, and de
 
 ## Backlog Closure
 
-- When work closes backlog rows, update `ai_docs/backlog.md` in the **same PR** or an **immediate** follow-up commit.
+- After implementation merges, close its backlog rows in a batched trailing documentation-only PR per round; use the sanctioned backlog writer to remove each row and its detail together.
 - Implementation plans must include a final step: `backlog: sync ai_docs/backlog.md`.
 - Do not leave resolved items in the backlog — remove the row, not mark it "done".
 

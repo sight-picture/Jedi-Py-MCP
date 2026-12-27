@@ -1,135 +1,113 @@
 # Usage
 
-## Running The Server
+## Running the server
 
-Start the stdio server against a workspace:
-
-```powershell
-python -P -m python_refactor_mcp C:\path\to\python\project
-```
-
-The default `refactoring` profile combines every mutating tool with the
-inspection and recovery tools needed for safe edits. To advertise only the
-read-only analysis surface, set
-`PYTHON_REFACTOR_MCP_TOOL_PROFILE=analysis` before starting the process.
-
-Check the CLI version:
+Start the stdio server against an absolute workspace path:
 
 ```powershell
-python -P -m python_refactor_mcp --version
+python -P -m python_refactor_mcp C:/work/demo
 ```
 
-Or via `just`:
+The default `refactoring` profile combines mutating tools with inspection and recovery tools. Set `PYTHON_REFACTOR_MCP_TOOL_PROFILE=analysis` before startup to advertise the read-only surface.
 
-```powershell
-just run C:\path\to\python\project
+Check the version with `python -P -m python_refactor_mcp --version`. The equivalent runner command is `just run C:/work/demo`; see the tracked path-quoting limitation `runner-operand-preservation` in [the backlog](../ai_docs/backlog.md) before passing a path containing spaces.
+
+## Usage examples
+
+Replace `C:/work/demo` with your absolute workspace path in every call. Positions use zero-based LSP line and character offsets; recalculate them whenever the source changes.
+
+For the first two examples, create `example.py` in that workspace:
+
+```python
+def greet(name):
+    return f"Hello, {name}"
+
+print(greet("Ada"))
 ```
 
-## Usage Examples
+### Find references
 
-### Example 1: Find all references to a symbol
+Find uses of `greet` by pointing at its definition name:
 
-**Prompt:** "Find all usages of the `discover_config` function in the project."
-
-**Tool call:**
 ```json
 {
   "tool": "find_references",
   "arguments": {
-    "file_path": "src/python_refactor_mcp/config.py",
-    "line": 25,
+    "file_path": "C:/work/demo/example.py",
+    "line": 0,
     "character": 4,
     "include_context": true
   }
 }
 ```
 
-**Expected output:** A `ReferenceResult` containing each location where `discover_config` is referenced, with file path, line, character, and optional surrounding context lines. The `source` field indicates which backend (pyright or jedi) resolved the references.
+The `ReferenceResult` contains resolved locations and optional context; `source` identifies the backend. Empty results can be valid, so check the selected symbol and backend health before interpreting them.
 
-### Example 2: Preview a rename before applying
+### Preview a rename
 
-**Prompt:** "Rename the `_get_current_backends` helper to `_resolve_context` but show me the diff first."
-
-**Tool call (step 1 -- preview):**
 ```json
 {
   "tool": "rename_symbol",
   "arguments": {
-    "file_path": "src/python_refactor_mcp/server.py",
-    "line": 102,
+    "file_path": "C:/work/demo/example.py",
+    "line": 0,
     "character": 4,
-    "new_name": "_resolve_context",
+    "new_name": "welcome",
     "apply": false
   }
 }
 ```
 
-**Expected output:** A `RefactorResult` with `applied=false`, a list of `TextEdit` objects showing every file and range that would change, and `files_affected` count. You can then pass the edits to `diff_preview` for a unified diff view, and finally re-run with `apply=true` to commit the changes.
+The `RefactorResult` has `applied=false`, proposed `edits` and a `files_affected` list of paths. Review the edits with `diff_preview`, then repeat the call with `apply=true` to write them.
 
-### Example 3: Detect dead code in a module
+### Detect dead code
 
-**Prompt:** "Check `src/python_refactor_mcp/util/paths.py` for unused symbols."
-
-**Tool call:**
 ```json
 {
   "tool": "dead_code_detection",
   "arguments": {
-    "file_path": "src/python_refactor_mcp/util/paths.py"
+    "file_path": "C:/work/demo/example.py"
   }
 }
 ```
 
-**Expected output:** A list of `DeadCodeItem` objects, each containing the symbol name, kind (function, class, variable), file path, line number, and a confidence indicator. Symbols that are exported or referenced elsewhere will not appear.
+The `PaginatedDeadCode` result contains `items`, `total_count`, `offset`, `truncated` and `scan_failures`. Each item has a source range and confidence; candidates are advisory and exported symbols are not categorically excluded.
 
-### Example 4: Organize imports and apply
+### Organize imports
 
-**Prompt:** "Clean up the imports in server.py."
-
-**Tool call:**
 ```json
 {
   "tool": "organize_imports",
   "arguments": {
-    "file_path": "src/python_refactor_mcp/server.py",
+    "file_path": "C:/work/demo/example.py",
     "apply": true
   }
 }
 ```
 
-**Expected output:** A `RefactorResult` with `applied=true`, the list of `TextEdit` objects that were written, and `diagnostics_after` showing any remaining Pyright diagnostics in the file.
+The result reports applied edits, which may be empty when no imports need changing. `diagnostics_after` contains post-change diagnostics when available; `null` means unavailable and an empty list means none were reported.
 
-### Example 5: Error handling -- invalid file path
+### Handle a missing file
 
-**Prompt:** "Get diagnostics for a file that doesn't exist."
-
-**Tool call:**
 ```json
 {
   "tool": "get_diagnostics",
   "arguments": {
-    "file_path": "nonexistent/module.py"
+    "file_path": "C:/work/demo/nonexistent/module.py"
   }
 }
 ```
 
-**Expected output:** A tool error (`isError: true`) with a message indicating the file was not found, allowing the caller to self-correct by providing a valid path.
+For a missing file inside the workspace, expect a tool error (`isError: true`) describing the missing file. A relative path fails earlier with invalid input, so use the absolute path when testing missing-file handling.
 
 ## Architecture
 
 ```text
-MCP Client
-    |
-    v
-FastMCP Server (stdio)
-    |
-    +--> Analysis tools ----------> Pyright LSP client ----------> pyright-langserver
-    |
-    +--> Fallback analysis -------> Jedi backend
-    |
-    +--> Refactoring tools -------> rope backend
-    |
-    +--> Composite workflows -----> Pyright + rope validation loop
+MCP client -> stdio server
+                |-> analysis -> Pyright language server
+                |-> fallback analysis -> Jedi
+                |-> refactoring -> Rope / LibCST
+                |-> composite workflows -> backend coordination
 ```
 
-Refactoring tools default to returning `TextEdit` data. Set `apply=True` to write changes to disk and return post-change diagnostics.
+Tools exposing `apply` default to preview; `apply=true` writes their changes. Transactions, history/change-stack operations and stub generation act immediately under their individual contracts; see [the tool reference](tool-reference.md).

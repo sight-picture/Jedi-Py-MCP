@@ -29,23 +29,7 @@ Primary command interface: `justfile`. Run `just --list` for the full command su
 - `just ci`: exact local mirror of the hosted CI jobs (`checks` + `integration`), run serially.
 - `just full`: full local validation surface, currently the same as `just ci`.
 
-## Standard Commands
-
-| Purpose | Direct command | Runner |
-|---|---|---|
-| Changelog fragments | `python scripts/changelog_fragments.py` | `just changelog-check` |
-| Lint | `python -m ruff check .` | `just lint` |
-| Semantic converter formatting | `python -m ruff format --check <semantic converter files + focused tests>` | `just format-check-converters` |
-| Type check (Pyright) | `python -m pyright .` | `just typecheck` |
-| Type check (mypy) | `python -m mypy .` | `just typecheck-mypy` |
-| Unit + contract tests | `python -m pytest tests/unit/ tests/contract/ -v -n logical --maxprocesses=8` | `just test` |
-| Integration tests | `./scripts/test-integration.ps1` | `just test-integration` |
-| Local CI mirror | aggregate: changelog + lint + pyright + mypy + unit + integration | `just ci` |
-| Build executable (directory bundle) | `./scripts/build.ps1` | `just build-release` |
-| Build executable (one-file) | `./scripts/build.ps1 -OneFile` | `just build-onefile` |
-| Run server | `python -m python_refactor_mcp [workspace_root]` | `just run <workspace_root>` |
-| Bump + reinstall | `python scripts/bump_reinstall.py patch --target-python python` | `just bump-reinstall patch` |
-| Reinstall current release | `python scripts/bump_reinstall.py --reinstall-only --target-python python` | `just reinstall` |
+Full recipe inventory: `just --list`. Human build/test/run prerequisites and outcomes: `docs/setup.md`; measured gate cost and wiring: `../AGENTS.md` → **Validation runtime**.
 
 ## Local Run
 
@@ -66,6 +50,7 @@ Primary command interface: `justfile`. Run `just --list` for the full command su
 |---|---|---|
 | `workspace_root` | optional CLI arg | Single-project registrations only: starts that workspace's backends at startup but does NOT select it. A path-less call (no file path, no `root_path`, no `directory` on the four scan tools) fails with `[AMBIGUOUS_WORKSPACE]` until a path-bearing call, `root_path` or (scan tools) `directory` selects it. Multi-repo user-scope registrations omit it; path-bearing requests discover project roots dynamically (ADR 0007, ADR 0012) |
 | `PYRIGHT_LANGSERVER` | env var | Overrides the default `pyright-langserver` executable |
+| Intent model / service | env vars | `PYTHON_REFACTOR_MCP_INTENT_MODEL` and `PYTHON_REFACTOR_MCP_OLLAMA_URL`: defaults, numeric-loopback restrictions, Windows filesystem requirements and lexical fallback are canonical in `docs/setup.md` → **Intent search** |
 | `PYTHON_REFACTOR_MCP_TOOL_PROFILE` | env var | Advertised surface: `refactoring` (default, 76) or `analysis` (57); each stays below the reliability budget of 80 and their union covers the 109-tool catalog |
 | `MAX_WORKSPACES` | env var | Positive integer workspace cache limit; defaults to `3` and fails startup with a configuration error when invalid. An evicted workspace with an in-flight request stays alive until the request ends, so live workspaces may briefly exceed the limit (ADR 0010) |
 | `PYRIGHT_REQUEST_TIMEOUT_SECONDS` | env var | Per-request Pyright LSP timeout; default `5`, floor `1`. The integration fixture (`tests/integration/conftest.py`) sets `30` unless already set, because each test starts a cold Pyright |
