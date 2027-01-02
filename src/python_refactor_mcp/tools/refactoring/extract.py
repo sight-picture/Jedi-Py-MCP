@@ -84,7 +84,7 @@ async def inline_method(
     character: int,
     apply: bool = False,
 ) -> RefactorResult:
-    """Inline a function/method body into all call sites and remove the original definition."""
+    """Inline a synchronous function or method body into all call sites and remove the original definition."""
     result = await rope.inline_method(file_path, line, character, apply)
     return await post_apply_diagnostics(pyright, result)
 
