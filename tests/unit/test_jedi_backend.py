@@ -136,6 +136,45 @@ async def test_get_context_fallback_matches_jedi_definition_name_position(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "keyword", "name_column", "force_module"),
+    [
+        ("def f(x):\n    \\\nassert x\nassert True\n", (2, 0), 4, False),
+        ("def f(x):\n    assert x\nassert True\n", (1, 4), 4, True),
+        ("async def f(π): assert π\nassert True\n", (0, 16), 10, True),
+    ],
+)
+async def test_get_context_recovers_assert_scope_without_changing_module_scope(
+    jedi_backend: tuple[JediBackend, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    keyword: tuple[int, int],
+    name_column: int,
+    force_module: bool,
+) -> None:
+    backend, module = jedi_backend
+    module.write_text(source, encoding="utf-8")
+    path = str(module.resolve())
+    line, column = keyword
+    expression = await backend.get_context(path, line, column + 7)
+    if force_module:
+        named_module = SimpleNamespace(type="module", name="example", full_name="example")
+        monkeypatch.setattr(jedi.Script, "get_context", lambda self, **kwargs: named_module)
+
+    statement = await backend.get_context(path, line, column)
+    for scope in (statement, expression):
+        assert scope is not None
+        assert (scope.kind, scope.name, scope.file_path) == ("function", "f", path)
+        assert (scope.line, scope.character) == (0, name_column)
+
+    for module_line in (0, line + 1):
+        scope = await backend.get_context(path, module_line, 0)
+        assert scope is not None
+        assert (scope.kind, scope.name, scope.full_name) == ("module", "example", "example")
+        assert (scope.file_path, scope.line, scope.character) == (path, 0, 0)
+
+
+@pytest.mark.asyncio
 async def test_get_signatures_returns_signature_info(jedi_backend: tuple[JediBackend, Path]) -> None:
     """Jedi signatures API returns a structured signature model at call sites."""
     backend, module = jedi_backend
