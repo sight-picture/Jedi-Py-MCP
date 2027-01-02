@@ -1216,7 +1216,7 @@ async def inline_method(
     character: Character,
     apply: Apply = False,
 ) -> RefactorResult:
-    """Inline a function/method body into all call sites and remove the original definition. Use when a method is trivial or called in only one place and adds unnecessary indirection. The inverse of extract_method. Defaults to preview mode. Related: inline_variable, extract_method. Positions are 0-based (line and character offsets, LSP convention)."""
+    """Inline a synchronous function or method body into all call sites and remove the original definition. Use when a method is trivial or called in only one place and adds unnecessary indirection. The inverse of extract_method. Defaults to preview mode. Related: inline_variable, extract_method. Positions are 0-based (line and character offsets, LSP convention)."""
     app = get_current_backends()
     result = await refactoring.inline_method(app.pyright, app.rope, file_path, line, character, apply)
     _LOGGER.debug("inline_method edits=%s applied=%s", len(result.edits), result.applied)
