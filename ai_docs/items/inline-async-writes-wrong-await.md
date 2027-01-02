@@ -17,3 +17,5 @@
 ## Notes
 
 2027-01-02. Gated tests/unit/test_rope_backend.py -k inline passed 36 tests on 7cb20be. Actual _run_at apply to async def f returning 1 and async g awaiting f() through inline_method, inline and inline_parameter wrote return await 1, causing TypeError. All dispatch through rope_backend.py:673–708 including transactions. Cold review agreed refusing resolved async function bodies would cover all routes. D8 approval pending because this would newly refuse some valid calls. Preserve parameter and variable edits inside async functions.
+
+2027-01-02 operator decision supersedes the pending question above. Narrow typed refusals are approved where necessary to prevent unsafe rewrites. Preserve unrelated edits inside async functions. Record the migration under ADR 0001 and hold the breaking PR for review.
