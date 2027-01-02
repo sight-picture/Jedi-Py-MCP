@@ -33,6 +33,7 @@ from python_refactor_mcp.models import (
     TypeHintResult,
     TypeInfo,
 )
+from python_refactor_mcp.util.def_headers import definition_name_position
 from python_refactor_mcp.util.shared import is_network_or_device_path
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,6 +199,9 @@ class JediBackend:
         if best is None:
             return None
         assert isinstance(best, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef))
+        position = definition_name_position(source.split("\n"), best)
+        if position is None:
+            return None
 
         kind = (
             "function"
@@ -208,8 +212,8 @@ class JediBackend:
             name=best.name,
             kind=kind,
             file_path=str(Path(file_path).resolve()),
-            line=best.lineno - 1,
-            character=best.col_offset,
+            line=position[0],
+            character=position[1],
             full_name=None,
         )
 
