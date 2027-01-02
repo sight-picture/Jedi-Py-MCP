@@ -556,7 +556,7 @@ class PyrightLSPClient:
         """Return the file's text and the stat stamp taken before it was read."""
         try:
             stamp = stamp_of(absolute_path)
-            return Path(absolute_path).read_text(encoding="utf-8"), stamp
+            return Path(absolute_path).read_text(encoding="utf-8", newline=""), stamp
         except FileNotFoundError as exc:
             raise ToolInputError(f"file_path does not exist: {absolute_path}") from exc
         except (UnicodeDecodeError, OSError) as exc:
