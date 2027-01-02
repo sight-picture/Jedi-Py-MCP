@@ -38,7 +38,7 @@ async def _collect_diagnostics(
     One resync of the open documents, then bounded-concurrency pulls. A per-file failure
     becomes a :class:`ScanFailure`; cancellation propagates.
     """
-    results = await pyright.get_diagnostics_many(
+    results = await pyright.get_diagnostics_with_hints_many(
         [str(path) for path in target_files], concurrency=_SCAN_CONCURRENCY, close_opened=close_opened
     )
     diagnostics: list[Diagnostic] = []
@@ -95,13 +95,13 @@ async def get_diagnostics(
     if file_paths is not None:
         # Sequential and fail-fast by contract: the first failing file raises its error.
         all_diags: list[Diagnostic] = []
-        for result in await pyright.get_diagnostics_many(file_paths, stop_on_error=True):
+        for result in await pyright.get_diagnostics_with_hints_many(file_paths, stop_on_error=True):
             if isinstance(result, Exception):
                 raise result
             all_diags.extend(result)
         diagnostics = all_diags
     elif file_path is not None:
-        diagnostics = await pyright.get_diagnostics(file_path)
+        diagnostics = await pyright.get_diagnostics_with_hints(file_path)
     else:
         if config is None:
             raise ValueError("config is required to scan the workspace when no file is given")

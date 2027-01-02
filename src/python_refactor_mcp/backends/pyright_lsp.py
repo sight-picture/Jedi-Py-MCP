@@ -83,7 +83,7 @@ def _sorted_diagnostics(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
 
 
 def _without_hints(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
-    """Drop Hint diagnostics: advisory markers that only dead-code detection reads."""
+    """Exclude advisory markers for internal callers that consume non-hint diagnostics."""
     return [item for item in diagnostics if item.severity != "hint"]
 
 
@@ -215,7 +215,7 @@ class PyrightLSPClient:
         # ``(mtime_ns, size)`` taken BEFORE the text it describes was read, so a write
         # landing between the read and the stat shows up as a stale stamp, never a lost edit.
         self._file_stamps: dict[str, tuple[int, int]] = {}
-        # Ownership of documents opened by ``get_diagnostics_many(close_opened=True)`` scans,
+        # Ownership of documents opened by ``close_opened=True`` diagnostic scans,
         # both guarded by ``_document_lock``: ``_scan_refs`` counts the running scans that
         # include a path; ``_scan_owned`` holds paths no ordinary request has touched since a
         # scan claimed them. The last scan to leave a still-owned path closes it.
@@ -714,13 +714,16 @@ class PyrightLSPClient:
     # ── Diagnostics ───────────────────────────────────────────────────
 
     async def get_diagnostics(self, file_path: str) -> list[Diagnostic]:
-        """Return the analyzed diagnostics of one file.
+        """Return one file's diagnostics without hints."""
+        return _without_hints(await self.get_diagnostics_with_hints(file_path))
+
+    async def get_diagnostics_with_hints(self, file_path: str) -> list[Diagnostic]:
+        """Return all diagnostics for one file, including hints.
 
         The file is analyzed after every open document that changed on disk has been
-        resynchronized, so an edited dependency is seen by its importer. Hint
-        diagnostics are not returned.
+        resynchronized, so an edited dependency is seen by its importer.
         """
-        return _without_hints(await self._pull_diagnostics(normalize_path(file_path), sync_peers=True))
+        return await self._pull_diagnostics(normalize_path(file_path), sync_peers=True)
 
     async def get_diagnostics_many(
         self,
@@ -730,9 +733,21 @@ class PyrightLSPClient:
         stop_on_error: bool = False,
         close_opened: bool = False,
     ) -> list[list[Diagnostic] | Exception]:
-        """Return per-file diagnostics for a batch after ONE resync of the open documents.
+        """Like :meth:`get_diagnostics_with_hints_many`, excluding hints on successful pulls."""
+        results = await self.get_diagnostics_with_hints_many(
+            file_paths, concurrency=concurrency, stop_on_error=stop_on_error, close_opened=close_opened
+        )
+        return [_without_hints(slot) if isinstance(slot, list) else slot for slot in results]
 
-        Hint diagnostics are not returned.
+    async def get_diagnostics_with_hints_many(
+        self,
+        file_paths: Sequence[str],
+        *,
+        concurrency: int = 1,
+        stop_on_error: bool = False,
+        close_opened: bool = False,
+    ) -> list[list[Diagnostic] | Exception]:
+        """Return per-file diagnostics including hints after one resync of the open documents.
 
         A per-file failure is returned in that file's slot (``BackendError`` or
         ``ToolInputError`` only: cancellation and programming errors propagate).
@@ -753,25 +768,11 @@ class PyrightLSPClient:
         noticed until the file changes again or the session restarts.
         """
         if close_opened:
-            results = await self._pull_many_for_scan(
+            return await self._pull_many_for_scan(
                 file_paths, concurrency=concurrency, stop_on_error=stop_on_error
             )
-        else:
-            results = await self._pull_many(
-                file_paths, concurrency=concurrency, stop_on_error=stop_on_error, scan_owned=False
-            )
-        return [_without_hints(slot) if isinstance(slot, list) else slot for slot in results]
-
-    async def get_diagnostics_with_hints_many(
-        self, file_paths: Sequence[str], *, concurrency: int
-    ) -> list[list[Diagnostic] | Exception]:
-        """Like :meth:`get_diagnostics_many`, keeping Pyright's Hint diagnostics.
-
-        For dead-code detection only: hints also mark parameters, imports and
-        unreachable code, so the caller must classify them.
-        """
         return await self._pull_many(
-            file_paths, concurrency=concurrency, stop_on_error=False, scan_owned=False
+            file_paths, concurrency=concurrency, stop_on_error=stop_on_error, scan_owned=False
         )
 
     async def _pull_many_for_scan(

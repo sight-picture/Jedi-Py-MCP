@@ -17,6 +17,7 @@ from python_refactor_mcp.backends.pyright_lsp import PyrightLSPClient, path_to_u
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import LspFeatureUnsupportedError, PyrightError, ToolInputError
 from python_refactor_mcp.models import CallHierarchyItem, Position, Range, TypeHierarchyItem
+from python_refactor_mcp.tools.analysis.diagnostics import get_diagnostics, get_workspace_diagnostics
 from python_refactor_mcp.tools.search._helpers import open_target_files
 from python_refactor_mcp.util.lsp_client import (
     JSONDict,
@@ -25,6 +26,7 @@ from python_refactor_mcp.util.lsp_client import (
     encode_lsp_message,
     read_lsp_message,
 )
+from tests.helpers import make_config
 
 
 class FakeLSPClient:
@@ -1602,12 +1604,19 @@ def _diagnostic_item(message: str) -> JSONDict:
     }
 
 
+def _hint_report(*, mixed: bool) -> FakeLSPClient:
+    items: list[JSONValue] = []
+    if mixed:
+        error = _diagnostic_item("broken")
+        error["range"] = {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}}
+        items.append(error)
+    items.append({**_diagnostic_item("unused"), "severity": 4, "code": "unusedLocal"})
+    return FakeLSPClient(responses={"textDocument/diagnostic": {"result": {"kind": "full", "items": items}}})
+
+
 @pytest.mark.asyncio
-async def test_only_the_hint_pull_returns_hint_diagnostics(tmp_path: Path) -> None:
-    """Hints reach dead-code detection only; a public pull that passes one through turns this red."""
-    items: list[JSONValue] = [_diagnostic_item("broken"), {**_diagnostic_item("unused"), "severity": 4}]
-    client = FakeLSPClient(responses={"textDocument/diagnostic": {"result": {"kind": "full", "items": items}}})
-    backend, sample = _diagnostics_harness(tmp_path, client)
+async def test_internal_diagnostics_still_exclude_hints_except_on_full_pulls(tmp_path: Path) -> None:
+    backend, sample = _diagnostics_harness(tmp_path, _hint_report(mixed=True))
 
     single = await backend.get_diagnostics(str(sample))
     batch = await backend.get_diagnostics_many([str(sample)])
@@ -1615,9 +1624,39 @@ async def test_only_the_hint_pull_returns_hint_diagnostics(tmp_path: Path) -> No
     with_hints = await backend.get_diagnostics_with_hints_many([str(sample)], concurrency=1)
 
     assert [item.message for item in single] == ["broken"]
-    for public in (batch, scan):
-        assert [[item.message for item in cast(Any, slot)] for slot in public] == [["broken"]]
+    for filtered in (batch, scan):
+        assert [[item.message for item in cast(Any, slot)] for slot in filtered] == [["broken"]]
     assert [sorted(item.message for item in cast(Any, slot)) for slot in with_hints] == [["broken", "unused"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["single", "batch", "workspace"])
+async def test_public_diagnostics_include_hints_before_filtering_and_limiting(tmp_path: Path, scope: str) -> None:
+    backend, sample = _diagnostics_harness(tmp_path, _hint_report(mixed=True))
+    config = make_config(tmp_path)
+    path = str(sample) if scope == "single" else None
+    paths = [str(sample)] if scope == "batch" else None
+
+    default = await get_diagnostics(backend, path, file_paths=paths, config=config)
+    assert [(item.severity, item.message) for item in default] == [("hint", "unused"), ("error", "broken")]
+    hints = await get_diagnostics(backend, path, file_paths=paths, config=config, severity_filter="hint")
+    assert hints == default[:1]
+    assert await get_diagnostics(backend, path, file_paths=paths, config=config, limit=1) == hints
+    suppressed = await get_diagnostics(backend, path, file_paths=paths, config=config, suppress_codes=["unusedLocal"])
+    assert suppressed == default[1:]
+
+
+@pytest.mark.asyncio
+async def test_workspace_diagnostics_count_hint_only_files_until_suppressed(tmp_path: Path) -> None:
+    backend, sample = _diagnostics_harness(tmp_path, _hint_report(mixed=False))
+    config = make_config(tmp_path)
+    summary = await get_workspace_diagnostics(backend, config)
+    assert summary.total_count == 1
+    (row,) = summary.items
+    assert Path(row.file_path) == sample
+    assert row.hint_count == row.total_count == 1
+    suppressed = await get_workspace_diagnostics(backend, config, suppress_codes=["unusedLocal"])
+    assert suppressed.total_count == 0 and suppressed.items == []
 
 
 @pytest.mark.asyncio

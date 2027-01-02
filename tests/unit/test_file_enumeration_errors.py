@@ -330,7 +330,7 @@ async def test_diagnostics_distinguishes_a_denied_root_from_an_empty_root(
     empty.mkdir()
     denied_walk[1](denied)
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = []
+    pyright.get_diagnostics_with_hints_many.return_value = []
 
     clean = await analysis.get_workspace_diagnostics(pyright, make_config(empty))
     failed = await analysis.get_workspace_diagnostics(pyright, make_config(denied))
@@ -348,7 +348,7 @@ async def test_workspace_diagnostics_keeps_readable_summaries_and_reports_failed
 ) -> None:
     denied_walk[1](workspace.denied)
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = many_returning([make_diag(str(workspace.source), 1)])
+    pyright.get_diagnostics_with_hints_many.side_effect = many_returning([make_diag(str(workspace.source), 1)])
 
     result = await analysis.get_workspace_diagnostics(pyright, make_config(workspace.root), limit=1)
 
@@ -365,7 +365,7 @@ async def test_pathless_diagnostics_rejects_incomplete_traversal_at_tool_boundar
 ) -> None:
     denied_walk[1](workspace.denied)
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[make_diag(str(workspace.source), 1)]]
+    pyright.get_diagnostics_with_hints_many.return_value = [[make_diag(str(workspace.source), 1)]]
     backends = WorkspaceBackends(
         config=make_config(workspace.root), pyright=pyright, jedi=MagicMock(), rope=MagicMock()
     )
@@ -379,7 +379,7 @@ async def test_pathless_diagnostics_rejects_incomplete_traversal_at_tool_boundar
     with pytest.raises(ToolError, match=r"^\[PYRIGHT_BACKEND\].*Failure ID: [a-f0-9]{12}\.$") as raised:
         await tool(context)
 
-    pyright.get_diagnostics_many.assert_not_awaited()
+    pyright.get_diagnostics_with_hints_many.assert_not_awaited()
     assert _PRIVATE_PAYLOAD not in str(raised.value)
     assert _PRIVATE_PAYLOAD not in caplog.text
     assert any(record.getMessage().startswith("Backend failure id=") for record in caplog.records)
@@ -393,8 +393,8 @@ async def test_explicit_diagnostics_paths_skip_workspace_traversal(
     deny(workspace.root)
     pyright = AsyncMock()
     diagnostic = make_diag(str(workspace.source), 1)
-    pyright.get_diagnostics.return_value = [diagnostic]
-    pyright.get_diagnostics_many.return_value = [[diagnostic]]
+    pyright.get_diagnostics_with_hints.return_value = [diagnostic]
+    pyright.get_diagnostics_with_hints_many.return_value = [[diagnostic]]
 
     source = str(workspace.source)
     result = await analysis.get_diagnostics(
