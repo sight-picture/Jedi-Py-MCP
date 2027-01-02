@@ -125,6 +125,7 @@
 | `pyright-cold-reference-failure` | Low | — | **Cold reference lookup fails during setup** — Isolate the failed request and preserve explicit backend errors. [type: bug] [source: remediate-20270102] | M | items/pyright-cold-reference-failure.md |
 | `introduce-parameter-call-description` | Low | — | **Correct introduce_parameter guidance** — Align the advertised scope of edits with actual default handling. [type: bug] [source: remediate-20270102] | M | items/introduce-parameter-call-description.md |
 | `restart-server-history-guidance` | Low | — | **Correct Rope history lifetime guidance** — Align ADR 0022 and its release fragment with the Pyright-only restart tool. [type: bug] [source: remediate-20270102] | S | items/restart-server-history-guidance.md |
+| `rope-moved-configured-root-reopen` | Low | — | **Handle a moved source folder when reopening a workspace** — A package move can leave user settings pointing to a missing folder and prevent Rope initialization. [type: bug] [source: remediate-20270102] | M | items/rope-moved-configured-root-reopen.md |
 
 ## Defer
 
