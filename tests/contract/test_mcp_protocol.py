@@ -119,6 +119,15 @@ async def test_immediate_write_tools_state_no_preview() -> None:
         assert "no preview" in (tools[name].description or ""), f"{name} must state it skips preview"
 
 
+@pytest.mark.asyncio
+async def test_inline_parameter_description_states_call_site_and_signature_contract() -> None:
+    tools = await _profile_tools("refactoring")
+    description = next(tool.description for tool in tools if tool.name == "inline_parameter")
+    assert description
+    assert "call sites that omit the argument" in description
+    assert "keeps the parameter and its default in the signature" in description
+
+
 def test_profile_policy_rejects_unknown_profile() -> None:
     """Programmatic callers cannot bypass fail-closed config validation."""
     with pytest.raises(ValueError, match="Unknown tool profile"):
