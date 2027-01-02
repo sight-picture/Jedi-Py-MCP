@@ -1,0 +1,1 @@
+- **Fixed:** Pyright now receives the original line endings when files open or change, preventing spurious type errors in projects with CRLF files.

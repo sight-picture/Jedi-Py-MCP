@@ -315,10 +315,12 @@ def test_windows_uri_conversion_round_trip() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ensure_file_open_deduplicates(tmp_path: Path) -> None:
-    """Verify repeated ensure_file_open only sends didOpen once per file."""
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["LF", "CRLF"])
+async def test_ensure_file_open_deduplicates(tmp_path: Path, newline: str) -> None:
+    """Open once and preserve disk line endings on both open and change."""
     sample = tmp_path / "sample.py"
-    sample.write_text("x = 1\n", encoding="utf-8")
+    initial = f"x = 1{newline}"
+    sample.write_text(initial, encoding="utf-8", newline="")
 
     config = ServerConfig(
         workspace_root=tmp_path,
@@ -337,13 +339,17 @@ async def test_ensure_file_open_deduplicates(tmp_path: Path) -> None:
 
     did_open_calls = [name for name, _ in fake_client.notifications if name == "textDocument/didOpen"]
     assert len(did_open_calls) == 1
+    document = fake_client.notifications[0][1]["textDocument"]
+    assert isinstance(document, dict)
+    assert document["text"] == initial
 
     # An edit on disk is re-synchronized by the next open, not ignored.
-    sample.write_text("x = 2\n", encoding="utf-8")
+    edited = f"x = 2{newline}"
+    sample.write_text(edited, encoding="utf-8", newline="")
     await backend.ensure_file_open(str(sample))
 
     assert [name for name, _ in fake_client.notifications] == ["textDocument/didOpen", "textDocument/didChange"]
-    assert fake_client.notifications[1][1]["contentChanges"] == [{"text": "x = 2\n"}]
+    assert fake_client.notifications[1][1]["contentChanges"] == [{"text": edited}]
 
 
 @pytest.mark.asyncio
@@ -1682,7 +1688,7 @@ async def test_post_edit_diagnostics_use_current_contents(tmp_path: Path) -> Non
     await backend.ensure_file_open(path)
     assert [item.message for item in await backend.get_diagnostics(path)] == ["before edit"]
 
-    sample.write_text("x: int = 1\n", encoding="utf-8")
+    sample.write_text("x: int = 1\n", encoding="utf-8", newline="")
     await backend.notify_file_changed(path)
 
     assert await backend.get_diagnostics(path) == []
@@ -1776,7 +1782,7 @@ async def test_edit_sync_recovers_from_disconnected_transport(
     monkeypatch.setattr(backend, "_startup_command", ["fake-pyright"])
     monkeypatch.setattr(backend, "_make_client", lambda: replacement)
     await backend.ensure_file_open(str(sample))
-    sample.write_text("x = 2\n", encoding="utf-8")
+    sample.write_text("x = 2\n", encoding="utf-8", newline="")
 
     await backend.notify_file_changed(str(sample))
 
@@ -1989,7 +1995,7 @@ async def test_non_positional_request_resyncs_edited_document(tmp_path: Path) ->
     backend, sample = _diagnostics_harness(tmp_path, client)
 
     await backend.get_document_symbols(str(sample))
-    sample.write_text("y: int = 2\n", encoding="utf-8")
+    sample.write_text("y: int = 2\n", encoding="utf-8", newline="")
     await backend.get_document_symbols(str(sample))
 
     changes = [payload for name, payload in client.notifications if name == "textDocument/didChange"]
@@ -2425,7 +2431,7 @@ async def _open_dependency(tmp_path: Path) -> tuple[DiagnosticsHarness, OrderedC
 @pytest.mark.asyncio
 async def test_get_diagnostics_resyncs_edited_open_dependency(tmp_path: Path) -> None:
     backend, client, importer, dependency = await _open_dependency(tmp_path)
-    dependency.write_text("VALUE = 'changed'\n", encoding="utf-8")
+    dependency.write_text("VALUE = 'changed'\n", encoding="utf-8", newline="")
 
     await backend.get_diagnostics(str(importer))
 
