@@ -1,0 +1,1 @@
+- **Fixed:** `get_context` now reports the enclosing function or class on statement keywords when Jedi returns a named module.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import logging
 import os
@@ -173,41 +174,34 @@ class JediBackend:
         return jedi.Script(code=script_source, path=absolute_path, project=project)
 
     @staticmethod
-    def _ast_enclosing_scope(file_path: str, line: int) -> ScopeContext | None:
-        """Find the innermost function/class enclosing a 0-based line via AST."""
-        import ast as _ast  # noqa: PLC0415
-
+    def _ast_enclosing_scope(file_path: str, source: str, line: int, character: int) -> ScopeContext | None:
+        """Find the innermost function or class body containing the cursor."""
         try:
-            source = Path(file_path).read_text(encoding="utf-8")
-            tree = _ast.parse(source, filename=file_path)
-        except (OSError, SyntaxError):
+            tree = ast.parse(source, filename=file_path)
+        except SyntaxError:
             return None
 
-        best: _ast.AST | None = None
-        best_span = float("inf")
-        for node in _ast.walk(tree):
-            if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+        lines = source.split("\n")
+        # AST columns count UTF-8 bytes, while Jedi counts characters.
+        cursor = (line + 1, len(lines[line][:character].encode("utf-8")))
+        best: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 continue
-            start = node.lineno - 1
-            end = (node.end_lineno - 1) if node.end_lineno else start
-            if start <= line <= end:
-                span = end - start
-                if span < best_span:
-                    best_span = span
-                    best = node
+            first = node.body[0]
+            if (
+                (first.lineno, first.col_offset) <= cursor < (node.end_lineno or 0, node.end_col_offset or 0)
+                and (best is None or node.lineno > best.lineno)
+            ):
+                best = node
 
         if best is None:
             return None
-        assert isinstance(best, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef))
-        position = definition_name_position(source.split("\n"), best)
+        position = definition_name_position(lines, best)
         if position is None:
             return None
 
-        kind = (
-            "function"
-            if isinstance(best, (_ast.FunctionDef, _ast.AsyncFunctionDef))
-            else "class"
-        )
+        kind = "class" if isinstance(best, ast.ClassDef) else "function"
         return ScopeContext(
             name=best.name,
             kind=kind,
@@ -562,13 +556,12 @@ class JediBackend:
     async def get_context(self, file_path: str, line: int, character: int) -> ScopeContext | None:
         """Return the enclosing function/class/module scope at a position.
 
-        When Jedi reports module scope for a position that is actually inside a
-        decorated function (a known Jedi limitation), fall back to AST-based
-        scope detection.
+        Check Jedi module results against function and class bodies in the AST.
         """
 
         def _work() -> ScopeContext | None:
-            script = self._make_script(file_path)
+            source = Path(file_path).resolve().read_text(encoding="utf-8")
+            script = self._make_script(file_path, source)
             ctx = script.get_context(line=line + 1, column=character)
             if ctx is None:
                 return None
@@ -579,10 +572,8 @@ class JediBackend:
             full_name = getattr(ctx, "full_name", None)
             full_name = full_name if isinstance(full_name, str) else None
 
-            # AST fallback: if Jedi reports module scope but the position is
-            # inside a function or class body, use AST to find the real scope.
-            if kind == "module" and name == "":
-                ast_scope = self._ast_enclosing_scope(file_path, line)
+            if kind == "module":
+                ast_scope = self._ast_enclosing_scope(file_path, source, line, character)
                 if ast_scope is not None:
                     return ast_scope
 
