@@ -1,6 +1,6 @@
 # introduce-parameter-body-match-unchecked — Check introduce_parameter body matches
 
-**row:** `introduce-parameter-body-match-unchecked` · **pri:** `Medium` · **size:** `M` · **verified:** `1f797d88bc3c0a95da9dc8426d3532bc1c4d1946`
+**row:** `introduce-parameter-body-match-unchecked` · **pri:** `Medium` · **size:** `M`
 
 ## Anchors
 
@@ -13,3 +13,7 @@
 ## Evidence
 
 - Pre-existing · L2 · P1 · I5. Planner probe: x.name vs y.name, class scope, locals, match patterns. Not re-run by the orchestrator.
+
+## Notes
+
+2027-01-02. Gated _run_at probe on 723143e reproduced x.name and y.name both becoming p, case C.name turning into capture, a nested binding collision and def f(p=MISSING). Existing introduce_parameter selection passed 20 tests. Cold review agreed static validation is needed at rope_backend.py:720–743. Awaiting D8 approval for literal or provably bound defaults and refusing uncertain matches. Preserve numeric selections including decimal spans, correct the body substitution and cover preview and apply.
