@@ -40,11 +40,11 @@ class PyrightAnalysisBackend(Protocol):
         """Return hover-based type information for a position."""
         ...
 
-    async def get_diagnostics(self, file_path: str) -> list[Diagnostic]:
+    async def get_diagnostics_with_hints(self, file_path: str) -> list[Diagnostic]:
         """Return the diagnostics of one file."""
         ...
 
-    async def get_diagnostics_many(
+    async def get_diagnostics_with_hints_many(
         self,
         file_paths: Sequence[str],
         *,

@@ -136,7 +136,7 @@ async def test_get_diagnostics_filters_and_sorts(tmp_path: Path) -> None:
     """Ensure diagnostics filtering is case-insensitive and output is sorted."""
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[
+    pyright.get_diagnostics_with_hints_many.return_value = [[
         Diagnostic(
             file_path="/repo/b.py",
             range=Range(start=Position(line=9, character=0), end=Position(line=9, character=1)),
@@ -186,7 +186,7 @@ async def test_get_diagnostics_rejects_non_exact_severity(severity: str) -> None
     with pytest.raises(ToolInputError, match=r"Invalid severity_filter.*\(parameter: severity_filter\)"):
         await analysis.get_diagnostics(pyright, severity_filter=severity)
 
-    pyright.get_diagnostics.assert_not_awaited()
+    pyright.get_diagnostics_with_hints.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -338,7 +338,7 @@ async def test_get_workspace_diagnostics_aggregates_by_file(tmp_path: Path) -> N
             ]
         return []
 
-    pyright.get_diagnostics_many.side_effect = _many_from(_diagnostics_for)
+    pyright.get_diagnostics_with_hints_many.side_effect = _many_from(_diagnostics_for)
     config = ServerConfig(
         workspace_root=tmp_path,
         python_executable=tmp_path / ".venv" / "Scripts" / "python.exe",
@@ -380,7 +380,7 @@ async def test_get_workspace_diagnostics_reports_failed_file_as_scan_failure(tmp
             )
         ]
 
-    pyright.get_diagnostics_many.side_effect = _many_from(_diagnostics_for)
+    pyright.get_diagnostics_with_hints_many.side_effect = _many_from(_diagnostics_for)
     config = ServerConfig(
         workspace_root=tmp_path,
         python_executable=tmp_path / ".venv" / "Scripts" / "python.exe",
@@ -713,13 +713,13 @@ def _config(tmp_path: Path) -> ServerConfig:
 async def test_get_diagnostics_file_paths_uses_one_sequential_batch_and_aborts_on_first_error() -> None:
     """file_paths keeps its documented fail-fast behaviour through the batch call."""
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [PyrightError("boom")]
+    pyright.get_diagnostics_with_hints_many.return_value = [PyrightError("boom")]
 
     with pytest.raises(PyrightError, match="boom"):
         await analysis.get_diagnostics(pyright, file_paths=["/repo/a.py", "/repo/b.py"])
 
-    pyright.get_diagnostics_many.assert_awaited_once_with(["/repo/a.py", "/repo/b.py"], stop_on_error=True)
-    pyright.get_diagnostics.assert_not_awaited()
+    pyright.get_diagnostics_with_hints_many.assert_awaited_once_with(["/repo/a.py", "/repo/b.py"], stop_on_error=True)
+    pyright.get_diagnostics_with_hints.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -733,7 +733,7 @@ async def test_get_diagnostics_file_paths_merges_batch_results() -> None:
         code=None,
     )
     second = first.model_copy(update={"file_path": "/repo/b.py", "message": "b"})
-    pyright.get_diagnostics_many.return_value = [[second], [first]]
+    pyright.get_diagnostics_with_hints_many.return_value = [[second], [first]]
 
     result = await analysis.get_diagnostics(pyright, file_paths=["/repo/b.py", "/repo/a.py"])
 
@@ -744,21 +744,21 @@ async def test_get_diagnostics_file_paths_merges_batch_results() -> None:
 async def test_get_workspace_diagnostics_scans_through_one_concurrent_batch(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[]]
+    pyright.get_diagnostics_with_hints_many.return_value = [[]]
 
     await analysis.get_workspace_diagnostics(pyright, _config(tmp_path))
 
-    pyright.get_diagnostics_many.assert_awaited_once_with(
+    pyright.get_diagnostics_with_hints_many.assert_awaited_once_with(
         [str((tmp_path / "a.py").resolve())], concurrency=10, close_opened=False
     )
-    pyright.get_diagnostics.assert_not_awaited()
+    pyright.get_diagnostics_with_hints.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_get_workspace_diagnostics_propagates_cancellation(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = asyncio.CancelledError
+    pyright.get_diagnostics_with_hints_many.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
         await analysis.get_workspace_diagnostics(pyright, _config(tmp_path))
@@ -790,7 +790,7 @@ async def test_pathless_get_diagnostics_scans_the_workspace_files_and_closes_wha
     excluded.parent.mkdir()
     excluded.write_text("z = 3\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[_diag(first.resolve(), 3)], [_diag(second.resolve(), 1)]]
+    pyright.get_diagnostics_with_hints_many.return_value = [[_diag(first.resolve(), 3)], [_diag(second.resolve(), 1)]]
 
     result = await analysis.get_diagnostics(pyright, config=_config(tmp_path))
 
@@ -798,10 +798,10 @@ async def test_pathless_get_diagnostics_scans_the_workspace_files_and_closes_wha
         (str(first.resolve()), 3),
         (str(second.resolve()), 1),
     ]
-    pyright.get_diagnostics_many.assert_awaited_once_with(
+    pyright.get_diagnostics_with_hints_many.assert_awaited_once_with(
         [str(first.resolve()), str(second.resolve())], concurrency=10, close_opened=True
     )
-    pyright.get_diagnostics.assert_not_awaited()
+    pyright.get_diagnostics_with_hints.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -809,7 +809,7 @@ async def test_pathless_get_diagnostics_applies_filters_and_limit(tmp_path: Path
     source = tmp_path / "a.py"
     source.write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [[
+    pyright.get_diagnostics_with_hints_many.return_value = [[
         _diag(source.resolve(), 0, "error", "reportA"),
         _diag(source.resolve(), 1, "error", "reportB"),
         _diag(source.resolve(), 2, "warning", "reportA"),
@@ -831,7 +831,7 @@ async def test_pathless_get_diagnostics_raises_when_any_file_fails_instead_of_re
     for name in ("a.py", "b.py", "c.py"):
         (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [
+    pyright.get_diagnostics_with_hints_many.return_value = [
         [_diag((tmp_path / "a.py").resolve(), 0)],
         PyrightError("sensitive backend detail"),
         TimeoutError("late"),
@@ -850,7 +850,7 @@ async def test_pathless_get_diagnostics_raises_when_any_file_fails_instead_of_re
 async def test_pathless_get_diagnostics_propagates_cancellation(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.side_effect = asyncio.CancelledError
+    pyright.get_diagnostics_with_hints_many.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
         await analysis.get_diagnostics(pyright, config=_config(tmp_path))
@@ -859,7 +859,7 @@ async def test_pathless_get_diagnostics_propagates_cancellation(tmp_path: Path) 
 @pytest.mark.asyncio
 async def test_pathless_get_diagnostics_of_an_empty_workspace_is_empty(tmp_path: Path) -> None:
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = []
+    pyright.get_diagnostics_with_hints_many.return_value = []
 
     assert await analysis.get_diagnostics(pyright, config=_config(tmp_path)) == []
 
@@ -873,24 +873,24 @@ async def test_pathless_get_diagnostics_needs_the_workspace_config() -> None:
 @pytest.mark.asyncio
 async def test_explicit_file_get_diagnostics_does_not_scan_or_close(tmp_path: Path) -> None:
     pyright = AsyncMock()
-    pyright.get_diagnostics.return_value = []
+    pyright.get_diagnostics_with_hints.return_value = []
 
     await analysis.get_diagnostics(pyright, file_path=str(tmp_path / "a.py"))
 
-    pyright.get_diagnostics.assert_awaited_once_with(str(tmp_path / "a.py"))
-    pyright.get_diagnostics_many.assert_not_awaited()
+    pyright.get_diagnostics_with_hints.assert_awaited_once_with(str(tmp_path / "a.py"))
+    pyright.get_diagnostics_with_hints_many.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_workspace_diagnostics_still_reports_failures_instead_of_raising(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     pyright = AsyncMock()
-    pyright.get_diagnostics_many.return_value = [PyrightError("boom")]
+    pyright.get_diagnostics_with_hints_many.return_value = [PyrightError("boom")]
 
     result = await analysis.get_workspace_diagnostics(pyright, _config(tmp_path))
 
     assert [(f.phase, f.error_type) for f in result.scan_failures] == [("diagnostics", "PyrightError")]
-    pyright.get_diagnostics_many.assert_awaited_once_with(
+    pyright.get_diagnostics_with_hints_many.assert_awaited_once_with(
         [str((tmp_path / "a.py").resolve())], concurrency=10, close_opened=False
     )
 
@@ -899,7 +899,7 @@ async def test_workspace_diagnostics_still_reports_failures_instead_of_raising(t
 async def test_get_diagnostics_file_path_filters_and_sorts() -> None:
     """The single-file form keeps its case-sensitive filter, dedupe and sort (restored from the pre-ADR-0014 test)."""
     pyright = AsyncMock()
-    pyright.get_diagnostics.return_value = [
+    pyright.get_diagnostics_with_hints.return_value = [
         Diagnostic(
             file_path="/repo/b.py",
             range=Range(start=Position(line=9, character=0), end=Position(line=9, character=1)),
@@ -929,5 +929,5 @@ async def test_get_diagnostics_file_path_filters_and_sorts() -> None:
         ("/repo/a.py", 1),
         ("/repo/b.py", 9),
     ]
-    pyright.get_diagnostics.assert_awaited_once_with("/repo/a.py")
-    pyright.get_diagnostics_many.assert_not_awaited()
+    pyright.get_diagnostics_with_hints.assert_awaited_once_with("/repo/a.py")
+    pyright.get_diagnostics_with_hints_many.assert_not_awaited()

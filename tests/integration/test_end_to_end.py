@@ -1104,7 +1104,7 @@ async def test_dead_code_detection_reports_an_unused_local_by_default(
     mcp_session: ClientSession,
     sample_workspace: Path,
 ) -> None:
-    """With no Pyright configuration an unused local is dead code, and stays out of get_diagnostics."""
+    """Unused locals appear in both dead code and default diagnostics without Pyright configuration."""
     path = sample_workspace / "src" / "unused_local.py"
     path.write_text(
         "import os\n\n\ndef compute(ignored: int) -> int:\n    leftover = 1\n    return 2\n",
@@ -1119,4 +1119,21 @@ async def test_dead_code_detection_reports_an_unused_local_by_default(
     assert isinstance(payload, dict)
     from_diagnostics = [item for item in payload["items"] if item["reason"] == "unused diagnostic"]
     assert [(item["name"], item["kind"]) for item in from_diagnostics] == [("leftover", "variable")]
-    assert _unwrap_result_payload(diagnostics.structured_content) == []
+    assert diagnostics.is_error is not True, diagnostics.content
+    hints = _unwrap_result_payload(diagnostics.structured_content)
+    assert isinstance(hints, list) and hints
+    assert all(item["severity"] == "hint" for item in hints)
+    assert any(item["range"]["start"]["line"] == 4 and "leftover" in item["message"] for item in hints)
+
+    filtered = await mcp_session.call_tool("get_diagnostics", {"file_path": str(path), "severity_filter": "hint"})
+    assert filtered.is_error is not True, filtered.content
+    assert _unwrap_result_payload(filtered.structured_content) == hints
+
+    summary = await mcp_session.call_tool("get_workspace_diagnostics", {"file_paths": [str(path)]})
+    assert summary.is_error is not True, summary.content
+    counts = summary.structured_content
+    assert isinstance(counts, dict) and counts["total_count"] == 1
+    assert counts["scan_failures"] == []
+    (row,) = counts["items"]
+    assert Path(row["file_path"]) == path
+    assert row["hint_count"] == row["total_count"] == len(hints)
