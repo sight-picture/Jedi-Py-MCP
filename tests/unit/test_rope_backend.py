@@ -2004,6 +2004,13 @@ async def test_introduce_parameter_refuses_output_that_cannot_compile(
     [
         pytest.param(
             "inline_parameter",
+            "async def f(x=7):\n    return x\nf()\n",
+            "x=",
+            "async def f(x=7):\n    return x\nf(7)\n",
+            id="async-default",
+        ),
+        pytest.param(
+            "inline_parameter",
             "def f(a: int, b: int = 2) -> int:\n    return b\nf(1)\n",
             "b: int",
             "def f(a: int, b: int = 2) -> int:\n    return b\nf(1, 2)\n",
@@ -2083,6 +2090,26 @@ async def test_inline_method_refuses_a_result_that_does_not_compile(tmp_path: Pa
         await _run_at(tmp_path, source, "f(a", 0, "inline_method")
 
     assert (tmp_path / "m.py").read_bytes() == source.encode("utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "needle", "delta", "public_name"),
+    [
+        ("inline_method", "f()", 0, "inline_method"),
+        ("inline", "await f()", 6, "inline_variable"),
+        ("inline_parameter", "f()", 0, "inline_parameter"),
+    ],
+)
+async def test_inline_refuses_async_body_that_would_await_an_integer(
+    tmp_path: Path, tool: str, needle: str, delta: int, public_name: str
+) -> None:
+    source = "async def f():\n    return 1\n\nasync def g():\n    return await f()\n"
+
+    with pytest.raises(ToolInputError, match=f"{public_name}.*async function body"):
+        await _run_at(tmp_path, source, needle, delta, tool)
+
+    _assert_untouched(tmp_path, {"m.py": source})
 
 
 @pytest.mark.asyncio

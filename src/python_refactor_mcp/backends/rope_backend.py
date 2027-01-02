@@ -686,7 +686,8 @@ def _inline_changes(project: Project, resource: Resource, offset: int, tool: str
         if declaring is not None and (error := _inline_target_error(declaring, tool)) is not None:
             raise error from exc
         raise
-    is_parameter = refactoring.get_kind() == "parameter"
+    kind = refactoring.get_kind()
+    is_parameter = kind == "parameter"
     if is_parameter:
         # The function rope rewrites; for a redefined name it can differ from the one declaring the parameter.
         resolved = refactoring.signature.pyname.get_object().get_ast()
@@ -705,6 +706,9 @@ def _inline_changes(project: Project, resource: Resource, offset: int, tool: str
             if is_parameter:
                 change.new_contents = restore_headers(change.resource.read(), change.new_contents)
             _require_compilable(change.new_contents, tool)
+    # Substituting the body loses the coroutine or async iterator even when the result compiles.
+    if kind == "method" and isinstance(refactoring.pyfunction.get_ast(), ast.AsyncFunctionDef):
+        raise ToolInputError(f"{tool} cannot safely inline an async function body (parameter: line)")
     return changes
 
 
@@ -1758,7 +1762,7 @@ class RopeBackend:
         character: int,
         apply: bool,
     ) -> RefactorResult:
-        """Inline a method/function body into all call sites and remove the definition."""
+        """Inline a synchronous function or method body into all call sites and remove the definition."""
 
         def _work() -> RefactorResult:
             project = self._require_project()

@@ -1,0 +1,1 @@
+- **Changed — BREAKING:** `inline_method`, `inline_variable` and `inline_parameter` reject async function and method bodies in preview and apply mode. The same targets roll back `inline_method` and `inline_variable` steps in `refactor_transaction`. Keep the async definition and calls or refactor manually to preserve coroutine and async iterator behavior (ADR 0026).
