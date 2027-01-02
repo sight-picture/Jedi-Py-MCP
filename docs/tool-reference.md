@@ -144,14 +144,18 @@ Rename and move tools refuse (`ToolInputError`, nothing written, preview too) a 
 
 History is kept in memory per loaded workspace. A server-process restart or workspace eviction (more than `MAX_WORKSPACES`, default 3, in use) loses it; `restart_server` restarts only Pyright and preserves the loaded workspace's Rope history.
 
+Check `get_refactoring_history` before calling `undo_refactoring`. An ordinary text-only `rename_symbol` with `apply=True` outside a change stack leaves no history entry. Undo can revert an earlier recorded operation on another file. If the rename changed a file that undo would rewrite, undo refuses to proceed.
+
+To make that rename undoable, call `begin_change_stack` before applying it to a file Rope tracks, then `commit_change_stack` to keep the recorded changes as one undo step. Some operations, such as `multi_project_rename`, can record a change without a stack. Direct writes such as `format_code` stay outside history even with a stack open.
+
 | Tool | Purpose | Returns |
 |---|---|---|
-| `undo_refactoring` | Undo the last N refactoring operations via Rope history; refused if files changed since, or past an open change stack. | `RefactorResult` |
-| `redo_refactoring` | Redo the last N undone refactoring operations; refused if a destination is now taken or replaying would destroy or half-apply a change made since the undo. | `RefactorResult` |
-| `get_refactoring_history` | Return the current Rope refactoring history stack. | `list[HistoryEntry]` |
-| `begin_change_stack` | Start grouping refactorings; each still writes at once. | `str` |
-| `commit_change_stack` | Keep the stack's changes as one undo step; writes no file. | `RefactorResult` |
-| `rollback_change_stack` | Revert the stack's changes; refused if files changed outside them. | `str` |
+| `undo_refactoring` | Undo the last N operations recorded by Rope. Refused if affected files changed outside those operations or the count crosses the start of an open stack. | `RefactorResult` |
+| `redo_refactoring` | Replay N undone Rope operations. Refused if a destination is now taken or replaying would destroy or half-apply a change made since the undo. | `RefactorResult` |
+| `get_refactoring_history` | List the entries in Rope's undo history. | `list[HistoryEntry]` |
+| `begin_change_stack` | Start grouping operations recorded by Rope. Changes still write immediately. | `str` |
+| `commit_change_stack` | Combine the stack's recorded changes into one undo step without writing files. | `RefactorResult` |
+| `rollback_change_stack` | Revert the stack's recorded changes and clear redo history. Refused if affected files changed outside those operations. | `str` |
 
 ## Composite and Utilities (11)
 
