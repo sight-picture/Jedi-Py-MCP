@@ -1,0 +1,1 @@
+- **Fixed:** The AST fallback for get_context now points to the function or class name, including when the name starts on a separate line.
