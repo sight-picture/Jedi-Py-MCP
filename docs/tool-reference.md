@@ -81,7 +81,7 @@ Rename and move tools refuse (`ToolInputError`, nothing written, preview too) a 
 | `extract_variable` | Extract an expression into a variable. | `RefactorResult` |
 | `inline_variable` | Inline a variable definition and usages. | `RefactorResult` |
 | `inline_method` | Inline a method at all call sites. | `RefactorResult` |
-| `inline_parameter` | Inline a parameter and remove it from the signature. | `RefactorResult` |
+| `inline_parameter` | Copy the default expression to supported call sites that omit the argument. This keeps the parameter and its default in the signature. Calls inside function headers stay unchanged. The tool does not replace parameter references in the function body. | `RefactorResult` |
 | `move_symbol` | Move a symbol between files. | `RefactorResult` |
 | `split_module` | Partition selected top-level symbols into two or more existing modules with coherent import rewrites. | `RefactorResult` |
 | `move_module` | Move a module to a new location. | `RefactorResult` |

@@ -1230,7 +1230,7 @@ async def inline_parameter(
     character: Character,
     apply: Apply = False,
 ) -> RefactorResult:
-    """Remove a parameter by inlining its default value into the function body. Use when a parameter is always called with the same value and can be replaced with a constant. Position cursor on the parameter name in the function definition. Defaults to preview mode. Related: change_signature, introduce_parameter. Positions are 0-based (line and character offsets, LSP convention)."""
+    """Copy the default expression to supported call sites that omit the argument. This keeps the parameter and its default in the signature. Calls inside function headers stay unchanged. The tool does not replace parameter references in the function body. Position cursor on the parameter name in the function definition. Defaults to preview mode. Related: change_signature, introduce_parameter. Positions are 0-based (line and character offsets, LSP convention)."""
     app = get_current_backends()
     result = await refactoring.inline_parameter(app.pyright, app.rope, file_path, line, character, apply)
     _LOGGER.debug("inline_parameter edits=%s applied=%s", len(result.edits), result.applied)
