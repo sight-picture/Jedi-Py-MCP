@@ -72,9 +72,9 @@
   - Validation: "Run `inline_variable` on a variable mutated after assignment and show the unsafe error."
   - Chaining: "Use `get_document_highlights` to confirm single-read before `inline_variable` apply."
 - `inline_parameter`:
-  - Goal: "Run `inline_parameter` with `apply=false` and return affected call-site count."
-  - Validation: "Run `inline_parameter` on a parameter with non-literal arguments and show the unsafe-inline error."
-  - Chaining: "Run `find_references` on the function, then `inline_parameter` only if all call-sites are constant."
+  - Goal: "Preview `inline_parameter` on `b` in `def f(a, b=2)`. Compare `f(1)` and `f(1, 3)` and verify the signature keeps `b=2`."
+  - Validation: "Select `b` in `def f(a, *, b=2)` and show the keyword-only refusal from `inline_parameter`."
+  - Chaining: "Pass the preview edits to `diff_preview`. Review the default expression in each edited caller before running `inline_parameter` with `apply=true`."
 - `introduce_parameter`:
   - Goal: "Run `introduce_parameter` with `apply=false` and summarize files_affected and edits count."
   - Validation: "Run `introduce_parameter` on non-callable symbol and show corrective error guidance."

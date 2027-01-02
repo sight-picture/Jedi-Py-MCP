@@ -1,0 +1,1 @@
+- **Fixed:** Corrected the `inline_parameter` description. As before, it copies the default expression to supported calls that omit the argument and keeps the parameter and its default in the signature.

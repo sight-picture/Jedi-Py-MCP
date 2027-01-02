@@ -196,10 +196,10 @@ For each complex method or function:
 4. Apply and verify with `get_diagnostics`.
 
 ### 6h. Inline Parameter
-1. Find a parameter that is always called with the same value.
-2. `inline_parameter` with `apply=False` — cursor on the parameter name in the function definition.
-3. Verify the default is inlined into the function body correctly.
-4. Apply and verify.
+1. Find a parameter with a default and two calls, one that omits the argument and one that supplies it.
+2. Preview `inline_parameter` with `apply=False` on the parameter name in the function definition.
+3. Verify supported calls outside function headers receive the default expression only when the argument is omitted. Check that the signature keeps the parameter and its default and the body still references the parameter.
+4. Review the expression in each edited caller before applying and verifying the changes.
 
 ### 6i. Change Signature
 1. Pick a function with a parameter that should be removed, reordered, or renamed.

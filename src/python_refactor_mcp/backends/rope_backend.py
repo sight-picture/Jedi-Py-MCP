@@ -1777,7 +1777,11 @@ class RopeBackend:
         character: int,
         apply: bool,
     ) -> RefactorResult:
-        """Inline a parameter's default value into the function body and remove it from the signature."""
+        """Copy the default expression to supported call sites that omit the argument.
+
+        Restore function headers to keep the parameter, its default and any calls
+        inside headers. Leave parameter references in the body intact.
+        """
 
         def _work() -> RefactorResult:
             project = self._require_project()

@@ -97,6 +97,9 @@ async def inline_parameter(
     character: int,
     apply: bool = False,
 ) -> RefactorResult:
-    """Remove a parameter by inlining its default value into the function body."""
+    """Copy the default to supported calls outside function headers that omit the argument.
+
+    Keep the parameter, its default in the signature and its uses in the body.
+    """
     result = await rope.inline_parameter(file_path, line, character, apply)
     return await post_apply_diagnostics(pyright, result)
