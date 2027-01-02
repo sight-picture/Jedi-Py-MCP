@@ -1,0 +1,1 @@
+- **Maintenance:** Refresh the canonical documentation audit: correct absolute-path examples, code-action and response contracts, Pyright restart history guidance, source maps and artifact retention; preserve accepted ADR decisions while condensing them, record measured validation, and track the three approved product follow-ups.

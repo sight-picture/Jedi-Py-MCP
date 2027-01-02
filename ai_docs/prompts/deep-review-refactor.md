@@ -1,14 +1,18 @@
 # Deep Code Review & Refactor Agent Prompt — Python (Jedi/Pyright/Rope MCP)
 <!-- purpose: Reusable deep review prompt for exercising the full Python refactor MCP tool surface. -->
 
-<!-- KEEP THIS FILE: This is a reusable prompt template. Update it when tools are added or removed. Do not delete — always keep in sync with the current tool surface in server.py. -->
+<!-- KEEP THIS FILE: This is a reusable prompt template. Update it when tools are added or removed. Do not delete — keep in sync with tool_registry.py TOOL_RECORDS and the domain reference. -->
 
-You are a senior Python architect performing a comprehensive code review and refactoring pass on a Python project. You have access to the **Python Refactor MCP server** (tool surface enumerated in `ai_docs/domains/python-refactor/reference.md`) that provides semantic analysis (Pyright + Jedi), automated refactoring (Rope + Pyright), and code-quality tools. Your job is twofold:
+- You are a senior Python architect performing a comprehensive code review and refactoring pass on a Python project.
+- You have access to the **Python Refactor MCP server** (tool surface enumerated in `ai_docs/domains/python-refactor/reference.md`) that provides semantic analysis (Pyright + Jedi), automated refactoring (Rope + Pyright), and code-quality tools.
+- Your job is twofold:
 
 1. **Review and refactor the codebase** using every available tool
 2. **Audit the MCP server itself** — report any tool failures, incorrect results, crashes, timeouts, or unexpected behavior as bugs
 
-Work through each phase below **in order**. After each tool call, evaluate whether the result is correct and complete. If a tool returns an error, empty results when data was expected, or results that seem wrong, log it in a `## MCP Server Issues` section at the end of your report.
+- Work through each phase below **in order**.
+- After each tool call, evaluate whether the result is correct and complete.
+- If a tool returns an error, empty results when data was expected, or results that seem wrong, log it in a `## MCP Server Issues` section at the end of your report.
 
 ---
 
@@ -20,7 +24,10 @@ Work through each phase below **in order**. After each tool call, evaluate wheth
 4. `get_module_public_api` on the main package `__init__.py` to understand the public surface area.
 5. `list_environments` to discover available Python environments and virtualenvs.
 
-**MCP audit checkpoint:** Did `get_symbol_outline` return outlines for all files? Did `get_module_dependencies` detect cycles accurately? Does `get_workspace_diagnostics` return consistent counts when compared with per-file `get_diagnostics` later? Did `list_environments` detect the active environment correctly?
+- **MCP audit checkpoint:** Did `get_symbol_outline` return outlines for all files?
+- Did `get_module_dependencies` detect cycles accurately?
+- Does `get_workspace_diagnostics` return consistent counts when compared with per-file `get_diagnostics` later?
+- Did `list_environments` detect the active environment correctly?
 
 ---
 
@@ -31,7 +38,9 @@ Work through each phase below **in order**. After each tool call, evaluate wheth
 3. `find_errors_static` on each file for Rope's independent static analysis of bad name/attribute accesses.
 4. `find_unused_imports` across all source files to enumerate unused imports.
 
-**MCP audit checkpoint:** Do `get_diagnostics` and `get_syntax_errors` agree on syntax errors? Does `find_errors_static` find issues that Pyright misses (or vice versa)? Does `find_unused_imports` correctly identify only truly unused imports — no false positives on `__future__` or re-exports?
+- **MCP audit checkpoint:** Do `get_diagnostics` and `get_syntax_errors` agree on syntax errors?
+- Does `find_errors_static` find issues that Pyright misses (or vice versa)?
+- Does `find_unused_imports` correctly identify only truly unused imports — no false positives on `__future__` or re-exports?
 
 ---
 
@@ -51,7 +60,12 @@ Work through each phase below **in order**. After each tool call, evaluate wheth
 8. `security_scan` across all source files to detect common Python vulnerabilities (eval, exec, shell injection, pickle, etc.).
 9. `get_test_coverage_map` across source files to see which functions/classes have test references and which are untested.
 
-**MCP audit checkpoint:** Do complexity metrics seem correct for the methods shown? Does `get_type_coverage` agree with what you observe in the source? Does `dead_code_detection` miss any obviously dead code or falsely flag decorated/`__all__` symbols? Does `find_duplicated_code` find real duplicates or only trivial matches? Does `security_scan` find real issues without excessive false positives? Does `get_test_coverage_map` accurately map tests to source symbols?
+- **MCP audit checkpoint:** Do complexity metrics seem correct for the methods shown?
+- Does `get_type_coverage` agree with what you observe in the source?
+- Does `dead_code_detection` miss any obviously dead code or falsely flag decorated/`__all__` symbols?
+- Does `find_duplicated_code` find real duplicates or only trivial matches?
+- Does `security_scan` find real issues without excessive false positives?
+- Does `get_test_coverage_map` accurately map tests to source symbols?
 
 ---
 
@@ -71,7 +85,11 @@ For each key class or module:
 10. `get_document_highlights` on key attributes to see read vs. write access patterns within the file.
 11. `get_sub_definitions` on key class references to list their methods and members via Jedi.
 
-**MCP audit checkpoint:** Are `find_references` and `find_constructors` consistent? Does `type_hierarchy` correctly detect all subclasses and base classes (non-empty name field)? Does `call_hierarchy` match what you'd expect from reading the code? Does `find_implementations` find all concrete implementations? Does `get_sub_definitions` return the expected members?
+- **MCP audit checkpoint:** Are `find_references` and `find_constructors` consistent?
+- Does `type_hierarchy` correctly detect all subclasses and base classes (non-empty name field)?
+- Does `call_hierarchy` match what you'd expect from reading the code?
+- Does `find_implementations` find all concrete implementations?
+- Does `get_sub_definitions` return the expected members?
 
 ---
 
@@ -91,7 +109,12 @@ For each complex method or function:
 10. `get_keyword_help` on Python keywords and operators (e.g., `yield`, `async`, `with`) to verify keyword documentation works correctly.
 11. `get_all_names` with `references=true` to audit all names used in a file and discover unexpected scope leaks.
 
-**MCP audit checkpoint:** Do `goto_definition` and `get_declaration` agree? Does `deep_type_inference` resolve types that `get_type_info` could not? Does `get_signature_help` return correct active-parameter indices? Does `get_context` correctly identify the enclosing scope at every position tested? Does `simulate_execution` return reasonable result types? Does `get_keyword_help` return documentation for keywords?
+- **MCP audit checkpoint:** Do `goto_definition` and `get_declaration` agree?
+- Does `deep_type_inference` resolve types that `get_type_info` could not?
+- Does `get_signature_help` return correct active-parameter indices?
+- Does `get_context` correctly identify the enclosing scope at every position tested?
+- Does `simulate_execution` return reasonable result types?
+- Does `get_keyword_help` return documentation for keywords?
 
 ---
 
@@ -111,7 +134,11 @@ For each complex method or function:
 7. `get_completions` at a few positions to verify completion quality and relevance.
 8. `selection_range` at key positions to verify nested scope detection for extraction candidates.
 
-**MCP audit checkpoint:** Does `search_symbols` return results from both Pyright and Jedi backends? Does `project_search` find symbols that `search_symbols` misses (or vice versa)? Does `structural_search` correctly match the LibCST patterns and report `files_scanned`? Are `get_inlay_hints` type annotations accurate? Does `get_semantic_tokens` correctly classify namespaces, types, functions, variables?
+- **MCP audit checkpoint:** Does `search_symbols` return results from both Pyright and Jedi backends?
+- Does `project_search` find symbols that `search_symbols` misses (or vice versa)?
+- Does `structural_search` correctly match the LibCST patterns and report `files_scanned`?
+- Are `get_inlay_hints` type annotations accurate?
+- Does `get_semantic_tokens` correctly classify namespaces, types, functions, variables?
 
 ---
 
@@ -244,7 +271,16 @@ For each: preview first, verify, apply, then run `get_diagnostics`.
 1. If any third-party package lacks type information, call `create_type_stubs` with the package name.
 2. Optionally specify `output_dir` for custom stub location.
 
-**MCP audit checkpoint:** Does `organize_imports` only reorder/remove and never break references? Does `rename_symbol` catch references in all files? Does `multi_project_rename` correctly update cross-project references? Does `extract_method` detect parameters and returns correctly? Does `move_symbol` update all imports? Does `change_signature` update all call sites (and preserve type annotations)? Does `restructure` match the expected patterns? Does `use_function` find real duplicates? Do change stacks commit/rollback atomically? After each apply, does `get_diagnostics` pass cleanly?
+- **MCP audit checkpoint:** Does `organize_imports` only reorder/remove and never break references?
+- Does `rename_symbol` catch references in all files?
+- Does `multi_project_rename` correctly update cross-project references?
+- Does `extract_method` detect parameters and returns correctly?
+- Does `move_symbol` update all imports?
+- Does `change_signature` update all call sites (and preserve type annotations)?
+- Does `restructure` match the expected patterns?
+- Does `use_function` find real duplicates?
+- Do change stacks commit/rollback atomically?
+- After each apply, does `get_diagnostics` pass cleanly?
 
 ---
 
@@ -257,7 +293,12 @@ For each: preview first, verify, apply, then run `get_diagnostics`.
 5. `undo_refactoring` on the most recent refactoring to test undo capability, then `redo_refactoring` to restore it.
 6. `restart_server` to discard Pyright's cached type info and restart analysis. Verify diagnostics refresh correctly afterward.
 
-**MCP audit checkpoint:** Does `diff_preview` render diffs correctly? Does `suggest_imports` suggest the right import paths? Does `autoimport_search` return results without crashing? Does `get_refactoring_history` accurately list all operations? Does `undo_refactoring`/`redo_refactoring` correctly reverse and restore changes? Does `restart_server` resolve stale diagnostic issues?
+- **MCP audit checkpoint:** Does `diff_preview` render diffs correctly?
+- Does `suggest_imports` suggest the right import paths?
+- Does `autoimport_search` return results without crashing?
+- Does `get_refactoring_history` accurately list all operations?
+- Does `undo_refactoring`/`redo_refactoring` correctly reverse and restore changes?
+- Does `restart_server` resolve stale diagnostic issues?
 
 ---
 
@@ -271,7 +312,9 @@ For each: preview first, verify, apply, then run `get_diagnostics`.
 6. `get_test_coverage_map` on modified files. Verify test mappings still hold after refactoring.
 7. Run the project's test suite externally (e.g., `pytest`) to verify no behavioral regressions.
 
-**MCP audit checkpoint:** Are diagnostic counts consistent across tools? Do metrics reflect the refactorings performed? Are diagnostics fresh (not stale from cache)?
+- **MCP audit checkpoint:** Are diagnostic counts consistent across tools?
+- Do metrics reflect the refactorings performed?
+- Are diagnostics fresh (not stale from cache)?
 
 ---
 

@@ -69,8 +69,9 @@ Tools are organized into these categories:
 ### Find and fix a diagnostic error
 1. `get_workspace_diagnostics()` — locate files with errors.
 2. `get_diagnostics(file_path=<file>)` — inspect specific diagnostics.
-3. `apply_code_action(file_path, line, character)` — apply the suggested fix.
-4. `get_diagnostics(file_path=<file>)` again to confirm the error is gone.
+3. `apply_code_action(file_path, line, character)` — list `available_actions`.
+4. Choose an `action_title`; call with that title and `apply=False` to preview, then the same title with `apply=True` to apply.
+5. `get_diagnostics(file_path=<file>)` again to confirm the error is gone.
 
 ### Safe rename
 1. `prepare_rename` — verify the symbol is renameable.
@@ -84,9 +85,11 @@ Tools are organized into these categories:
 2. `organize_imports(file_path, apply=True)` — sort and deduplicate after insertion.
 
 ### Preview before applying
-1. Generate edits from any refactoring tool with `apply=False`.
+1. For a tool that exposes `apply`, generate edits with `apply=False`.
 2. Pass the returned `edits` to `diff_preview(edits)` to review the unified diff.
 3. Re-call the same tool with `apply=True` when the diff looks correct.
+
+Transactions, history/change-stack operations and `create_type_stubs` act immediately; read their contracts before calling. Post-apply `diagnostics_after=null` means diagnostics were unavailable, not that the file is clean.
 
 ## Key Model Fields
 

@@ -1,6 +1,6 @@
 # Agent Guidelines
 
-Jedi-Py-MCP is a Python 3.14 MCP server for code analysis and refactoring (Pyright, Jedi, rope, LibCST) behind bounded tool profiles; public on GitHub, not on PyPI, contract-care. This file is the bootstrap router: run **Session Start (Required)** before any task, then pull further context as its rule sources direct. Rules that hold in every repo live in the global layer (`~/.claude/CLAUDE.md`, mirrored to `~/.codex/AGENTS.md` and `~/.grok/AGENTS.md`); this file carries only this repo's facts.
+Jedi-Py-MCP is a Python 3.14 MCP server for code analysis and refactoring (Pyright, Jedi, rope, LibCST) behind bounded tool profiles; public on GitHub, not on PyPI, contract-care. This file is the bootstrap router: run **Session Start (Required)** before any task, then pull further context as its rule sources direct. Rules that hold in every repo live in the global layer (`~/.claude/CLAUDE.md`, mirrored per tool by `~/.claude/scripts/sync-agent-mirrors.mjs`); this file carries only this repo's facts.
 
 ## Standing Engineering Directives
 
@@ -8,7 +8,7 @@ Restated verbatim from `~/.claude/CLAUDE.md` for agents that run without the glo
 
 1. **Correct fix > quick or cheap fix.** When a quick or cheap fix and a correct fix are both viable, ship the correct one — root cause, not symptom. Cost never decides: diff size, any budget (files, tokens, turns, wall-clock), CI or landing pressure, and model tier are never reasons for the lesser fix. No plan, brief, row, rubric or reviewer severity can authorize a lesser fix; only the operator can, one item and PR head at a time, and "ship it" or "get it green" authorize the correct fix, not a lesser one.
 2. **Optimize for AI consumption by default.** Nearly every document in these repos is AI-facing (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.github/prompts/**`, `ai_docs/**`, planning/runtime/audit docs): write them as machine input — tables over prose, structured data over paragraphs, pointers over duplication, short imperative sentences over narrative. Human-facing files (`README.md` landing pages, `docs/**`) get human prose. The density rules are doc-audit `STANDARD.md` §Quality Rules.
-3. **Bad code is never silent.** When you observe bad code — in the file you were sent to edit, an adjacent file opened for context, an import target, a test, anything you read solving the task — call it out in your response and recommend a backlog row sized per doc-audit `STANDARD.md`. Editing a bad section does not absolve flagging it.
+3. **Bad code is never silent.** When you observe bad code — in the file you were sent to edit, an adjacent file opened for context, an import target, a test, anything you read solving the task — call it out in your response, and file a backlog row when the Scope policy's V4 says to (sized per doc-audit `STANDARD.md`). Editing a bad section does not absolve flagging it.
 4. **Private repos accept breaking changes.** For private repos, breaking changes and large refactors are the standing default when pursuing #1 or #3 — rip it out, don't band-aid to avoid churn, even at the cost of a temporarily non-functional app. An external consumer is a published package/marketplace artifact or a third party, never another owned repo, a database the repo owns, or an internal seam (you own both ends; break one and you own the ticket). Which repos are public or in contract-care (ADR + migration note) is the **Repo posture** table in `~/.claude/CLAUDE.md`; only publication, or an operator decision recorded there, flips a repo.
 5. **Never assume prior agent work is correct — re-derive, don't inherit.** Work product from any previous session — code, docs, skills, prompts, backlog rows, plans, audit findings, anything labeled done/verified/shipped — is a claim to check against current ground truth: read the actual code, re-run the reasoning, confirm cited paths/symbols/versions still resolve. Never take a commit message, comment, or doc's say-so as proof.
 6. **Smallest *complete* change wins.** Correct ≠ maximal: #1 and #4 license root-cause fixes and breaking changes; they do not mandate gold-plating. Complete = the root cause + every instance of the same defect mechanism (same function, shared helper, or copy — found by probing the construct with references/grep and listed with `file:line`) + every defect your own diff introduces or exposes (duplication, weak or missing test, untested new branch, stale comment, suppression, shim, a new test that fails on a real bug). Measure against the root cause — not diff size, and not acceptance text that may encode the symptom.
@@ -39,11 +39,7 @@ At the start of every new session, read these files before doing work:
 
 After the required reads, use `ai_docs/README.md` to pull additional docs on demand for the current task.
 
-Next-step protocol:
-
-1. User named NO specific repo / adapter / ecosystem / integration / cross-repo term -> scope = in-repo -> read `ai_docs/backlog.md` -> STOP. Do not open `ai_docs/ecosystem/**`.
-2. User named another repo / adapter / ecosystem / integration / cross-repo work -> scope = cross-project -> there is no local `ai_docs/ecosystem/` router in this repo; use only explicitly named external context.
-3. Both scopes named -> answer each as a separate question; do not merge into one recommendation.
+For next-step questions, follow `ai_docs/planning_index.md`.
 
 ## Conflict Precedence
 
@@ -58,6 +54,16 @@ The Standing Engineering Directives govern this chain, and repo documents are cl
 ## Breaking-change posture
 
 **Public repo** (`repo_class: public`), contract-care: breaking changes require an ADR in `docs/adr/` plus a migration note in the changelog; respect semver and deprecation cycles (facts and the superseded ruling: **Contract-care facts** below).
+
+## Validation runtime
+
+Measured in an isolated worktree with the locked development environment; one clean run on 2026-12-26. Gate durations below are observations, not latency guarantees.
+
+| gate | command | typical duration (measured 2026-12-26) | Bash timeout / background | hooks (pre-commit/pre-push + runtime) | CI-equivalent filter | regen companions | flake registry | parallelSafe |
+|---|---|---|---|---|---|---|---|---|
+| CI aggregate | `just machine-validate ci` | 97.5 s | 600000 ms | None configured | `just ci` | — for documentation changes | None documented | true |
+
+The primary checkout's same-head gate failed after 10.3 s because Pyright scanned existing scratch trees; tracked by `pyright-gate-scans-worktrees` in `ai_docs/backlog.md`. Use an isolated worktree with its own locked environment; the full gate is CPU-heavy and runs through machine admission.
 
 ## Contract-care facts
 

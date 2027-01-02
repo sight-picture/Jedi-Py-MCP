@@ -17,8 +17,9 @@ Purpose: compact architecture reference for AI contributors.
 | rope project and tree rules (no workspace settings or saved data, no version control, no overwrite) | `src/python_refactor_mcp/backends/rope_project.py` | `WorkspaceProject`, `require_free_destinations` | `tests/unit/test_rope_workspace_trust.py`, `tests/unit/test_rope_move_safety.py` |
 | Shared backend threading helper | `src/python_refactor_mcp/backends/_threading.py` | `run_in_thread` | `tests/unit/` |
 | LibCST apply foundation | `src/python_refactor_mcp/util/cst_apply.py` | CST apply/codemod helpers | `tests/unit/` |
-| Tool orchestration | `src/python_refactor_mcp/tools/analysis/`, `.../navigation/`, `.../refactoring/`, `.../search/`, `.../metrics/`, `.../composite.py` | per-category tool implementations | `tests/unit/`, `tests/contract/` |
+| Tool orchestration | `src/python_refactor_mcp/tools/analysis/`, `src/python_refactor_mcp/tools/navigation/`, `src/python_refactor_mcp/tools/refactoring/`, `src/python_refactor_mcp/tools/search/`, `src/python_refactor_mcp/tools/metrics/`, `src/python_refactor_mcp/tools/composite.py` | per-category tool implementations | `tests/unit/`, `tests/contract/` |
 | Shared LSP/diff/path utilities | `src/python_refactor_mcp/util/` | LSP client, diff, path helpers | `tests/unit/` |
+| Developer tooling | `scripts/` | Changelog validation, release/reinstall, builds, integration launcher, intent benchmark | `tests/unit/test_bump_reinstall.py`, `tests/unit/test_intent_benchmark_metrics.py`, `benchmarks/intent-search-queries.json` |
 
 ## Entry points
 
@@ -45,9 +46,9 @@ See `domains/python-refactor/reference.md` for the categorized tool surface and 
 2. Optional CLI `workspace_root` pre-warms one workspace WITHOUT selecting it (single-project registrations only); path-bearing tool calls (including `root_path`, and `directory` on the four scan tools) discover and select project roots. A path-less call resolves only to a sole selected workspace, else `[AMBIGUOUS_WORKSPACE]` (ADR 0007, ADR 0012).
 3. `config.py` resolves the interpreter and `pyrightconfig.json` for each discovered workspace.
 4. `build_server(root)` wires `workspace_lifespan(root)` (one `WorkspaceRegistry` per server, teardown guaranteed) and the tools of `tool_registry.TOOL_RECORDS`; the lifespan yields a `MultiWorkspaceContext`; backends initialize per workspace.
-5. Incoming tool calls are routed through `tools/` orchestration modules.
-6. Refactoring tools return `TextEdit` lists by default (`apply=False`).
-7. When `apply=True`, edits are written atomically and `diagnostics_after` is returned.
+5. Incoming tool calls are routed through `src/python_refactor_mcp/tools/` orchestration modules.
+6. Tools with an `apply` parameter default to preview (`apply=False`); transaction, change-stack/history and stub-generation operations act immediately under their individual contracts.
+7. Applying a preview-capable tool writes changes and may return post-change diagnostics; `diagnostics_after=null` means unavailable, while an empty list means no diagnostics were reported.
 
 ## Key Model Types
 
