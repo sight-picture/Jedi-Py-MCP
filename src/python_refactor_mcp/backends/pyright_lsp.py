@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import cast
+from weakref import ref
 
 from python_refactor_mcp.config import ServerConfig
 from python_refactor_mcp.errors import (
@@ -22,6 +23,7 @@ from python_refactor_mcp.models import (
     Diagnostic,
     DocumentHighlight,
     FoldingRange,
+    HierarchySnapshot,
     InlayHint,
     Location,
     ParameterInfo,
@@ -60,6 +62,14 @@ from python_refactor_mcp.util.paths import normalize_path, path_to_uri, uri_to_p
 from python_refactor_mcp.util.timing import timed
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _position_params(absolute_path: str, line: int, char: int) -> JSONDict:
+    return {
+        "textDocument": {"uri": path_to_uri(absolute_path)},
+        "position": {"line": line, "character": char},
+    }
+
 
 def _sorted_diagnostics(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
     return sorted(
@@ -979,10 +989,7 @@ class PyrightLSPClient:
         zero-result (Pyright silently returns ``null`` for both) and from a
         backend outage.
         """
-        params: dict[str, JSONValue] = {
-            "textDocument": {"uri": path_to_uri(absolute_path)},
-            "position": {"line": line, "character": char},
-        }
+        params = _position_params(absolute_path, line, char)
         if extra_params:
             reserved = {"textDocument", "position"} & extra_params.keys()
             if reserved:
@@ -1332,6 +1339,50 @@ class PyrightLSPClient:
 
     # ── Hierarchy features ────────────────────────────────────────────
 
+    def _hierarchy_documents(self) -> Iterator[tuple[str, int, bool]]:
+        # Keep every spelling: Windows aliases can have independent version counters.
+        for path, version in self._file_versions.items():
+            yield path, version, path in self._open_files
+
+    async def _prepare_hierarchy(
+        self, method: str, absolute_path: str, line: int, char: int
+    ) -> tuple[JSONDict, HierarchySnapshot]:
+        snapshots: list[HierarchySnapshot] = []
+
+        def capture() -> None:
+            self._validate_position(absolute_path, line, char)
+            # Capture before dispatch on each attempt. Other requests may sync while we await the reply.
+            snapshots.append(HierarchySnapshot(ref(self._client), frozenset(self._hierarchy_documents())))
+
+        response = await self._document_request(
+            method, _position_params(absolute_path, line, char), absolute_path, sync_peers=True, validate=capture
+        )
+        return response, snapshots[-1]
+
+    async def _hierarchy_request(
+        self, method: str, item: CallHierarchyItem | TypeHierarchyItem, payload: JSONDict
+    ) -> JSONDict:
+        snapshot = item.hierarchy_snapshot
+
+        async def check(transport: LSPClient) -> None:
+            async with self._document_lock:
+                self._require_current_session(transport)
+                if not self.is_running:
+                    raise PyrightError("Pyright session is unavailable for hierarchy requests.")
+                if snapshot is None:
+                    return
+                key = os.path.normcase(item.file_path)
+
+                def matching(documents: Iterable[tuple[str, int, bool]]) -> set[tuple[str, int, bool]]:
+                    return {entry for entry in documents if os.path.normcase(entry[0]) == key}
+
+                if snapshot.session() is not transport or matching(snapshot.documents) != matching(
+                    self._hierarchy_documents()
+                ):
+                    raise PyrightError("Pyright hierarchy positions are stale. Run the hierarchy query again.")
+
+        return await self._request(method, {"item": payload}, prepare=check)
+
     async def prepare_call_hierarchy(
         self,
         file_path: str,
@@ -1340,7 +1391,7 @@ class PyrightLSPClient:
     ) -> list[CallHierarchyItem]:
         """Prepare call hierarchy item(s) for a position."""
         absolute_path = normalize_path(file_path)
-        response = await self._position_request(
+        response, snapshot = await self._prepare_hierarchy(
             "textDocument/prepareCallHierarchy", absolute_path, line, char
         )
         if "error" in response:
@@ -1349,18 +1400,17 @@ class PyrightLSPClient:
         result = response.get("result")
         if not isinstance(result, list):
             return []
-        return [call_hierarchy_item_to_model(item) for item in result if isinstance(item, dict)]
+        return [
+            call_hierarchy_item_to_model(item).with_snapshot(snapshot)
+            for item in result if isinstance(item, dict)
+        ]
 
     async def get_incoming_calls(self, item: CallHierarchyItem) -> list[CallHierarchyItem]:
-        """Return incoming call hierarchy items.
-
-        The hierarchy follow-ups (this, outgoing calls, super/subtypes) do not
-        resynchronize: ``item`` carries positions in the documents as its
-        ``prepare`` request synchronized them.
-        """
-        response = await self._request(
+        """Return incoming call hierarchy items."""
+        response = await self._hierarchy_request(
             "callHierarchy/incomingCalls",
-            {"item": call_hierarchy_item_to_lsp(item)},
+            item,
+            call_hierarchy_item_to_lsp(item),
         )
         if "error" in response:
             raise PyrightError(f"incomingCalls failed: {response['error']}")
@@ -1375,14 +1425,15 @@ class PyrightLSPClient:
                 continue
             source_item = entry.get("from")
             if isinstance(source_item, dict):
-                items.append(call_hierarchy_item_to_model(source_item))
+                items.append(call_hierarchy_item_to_model(source_item).with_snapshot(item.hierarchy_snapshot))
         return items
 
     async def get_outgoing_calls(self, item: CallHierarchyItem) -> list[CallHierarchyItem]:
         """Return outgoing call hierarchy items."""
-        response = await self._request(
+        response = await self._hierarchy_request(
             "callHierarchy/outgoingCalls",
-            {"item": call_hierarchy_item_to_lsp(item)},
+            item,
+            call_hierarchy_item_to_lsp(item),
         )
         if "error" in response:
             raise PyrightError(f"outgoingCalls failed: {response['error']}")
@@ -1397,14 +1448,14 @@ class PyrightLSPClient:
                 continue
             target_item = entry.get("to")
             if isinstance(target_item, dict):
-                items.append(call_hierarchy_item_to_model(target_item))
+                items.append(call_hierarchy_item_to_model(target_item).with_snapshot(item.hierarchy_snapshot))
         return items
 
     async def prepare_type_hierarchy(self, file_path: str, line: int, char: int) -> list[TypeHierarchyItem]:
         """Prepare type hierarchy item(s) for a source position."""
         self._require_capability("typeHierarchyProvider", "textDocument/prepareTypeHierarchy")
         absolute_path = normalize_path(file_path)
-        response = await self._position_request(
+        response, snapshot = await self._prepare_hierarchy(
             "textDocument/prepareTypeHierarchy", absolute_path, line, char
         )
         if "error" in response:
@@ -1417,14 +1468,18 @@ class PyrightLSPClient:
         result = response.get("result")
         if not isinstance(result, list):
             return []
-        return [type_hierarchy_item_to_model(item) for item in result if isinstance(item, dict)]
+        return [
+            type_hierarchy_item_to_model(item).with_snapshot(snapshot)
+            for item in result if isinstance(item, dict)
+        ]
 
     async def get_supertypes(self, item: TypeHierarchyItem) -> list[TypeHierarchyItem]:
         """Return direct supertypes for a type hierarchy item."""
         self._require_capability("typeHierarchyProvider", "typeHierarchy/supertypes")
-        response = await self._request(
+        response = await self._hierarchy_request(
             "typeHierarchy/supertypes",
-            {"item": type_hierarchy_item_to_lsp(item)},
+            item,
+            type_hierarchy_item_to_lsp(item),
         )
         if "error" in response:
             if is_unhandled_method_error(response):
@@ -1436,14 +1491,18 @@ class PyrightLSPClient:
         result = response.get("result")
         if not isinstance(result, list):
             return []
-        return [type_hierarchy_item_to_model(entry) for entry in result if isinstance(entry, dict)]
+        return [
+            type_hierarchy_item_to_model(entry).with_snapshot(item.hierarchy_snapshot)
+            for entry in result if isinstance(entry, dict)
+        ]
 
     async def get_subtypes(self, item: TypeHierarchyItem) -> list[TypeHierarchyItem]:
         """Return direct subtypes for a type hierarchy item."""
         self._require_capability("typeHierarchyProvider", "typeHierarchy/subtypes")
-        response = await self._request(
+        response = await self._hierarchy_request(
             "typeHierarchy/subtypes",
-            {"item": type_hierarchy_item_to_lsp(item)},
+            item,
+            type_hierarchy_item_to_lsp(item),
         )
         if "error" in response:
             if is_unhandled_method_error(response):
@@ -1455,7 +1514,10 @@ class PyrightLSPClient:
         result = response.get("result")
         if not isinstance(result, list):
             return []
-        return [type_hierarchy_item_to_model(entry) for entry in result if isinstance(entry, dict)]
+        return [
+            type_hierarchy_item_to_model(entry).with_snapshot(item.hierarchy_snapshot)
+            for entry in result if isinstance(entry, dict)
+        ]
 
     # ── Selection / folding / highlights ──────────────────────────────
 

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple, Self
+from weakref import ReferenceType
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 # Tool-input value models reject unknown keys, so a misspelled nested key fails
 # validation naming the key instead of being silently dropped. Build these models
@@ -231,14 +232,33 @@ class FoldingRange(BaseModel):
     kind: str | None = None
 
 
-class CallHierarchyItem(BaseModel):
-    """One node in a call hierarchy graph."""
+class HierarchySnapshot(NamedTuple):
+    """Session and document identities when Pyright received a hierarchy prepare."""
+
+    session: ReferenceType[object]
+    documents: frozenset[tuple[str, int, bool]]
+
+
+class _HierarchyItem(BaseModel):
+    _snapshot: HierarchySnapshot | None = PrivateAttr(default=None)
 
     name: str
     kind: str
     file_path: str
     range: Range
     detail: str | None = None
+
+    @property
+    def hierarchy_snapshot(self) -> HierarchySnapshot | None:
+        return self._snapshot
+
+    def with_snapshot(self, snapshot: HierarchySnapshot | None) -> Self:
+        self._snapshot = snapshot
+        return self
+
+
+class CallHierarchyItem(_HierarchyItem):
+    """One node in a call hierarchy graph."""
 
 
 class CallHierarchyResult(BaseModel):
@@ -250,14 +270,8 @@ class CallHierarchyResult(BaseModel):
     truncated: bool = False
 
 
-class TypeHierarchyItem(BaseModel):
+class TypeHierarchyItem(_HierarchyItem):
     """One node in a type hierarchy graph."""
-
-    name: str
-    kind: str
-    file_path: str
-    range: Range
-    detail: str | None = None
 
 
 class TypeHierarchyResult(BaseModel):

@@ -1,0 +1,1 @@
+- **Fixed:** Call and type hierarchy queries now stop if Pyright resynchronizes the target document or restarts before a follow-up. Run the query again to use fresh positions.

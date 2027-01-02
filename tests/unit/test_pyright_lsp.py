@@ -2331,6 +2331,87 @@ def _bump_mtime(path: Path) -> None:
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
 
 
+def _hierarchy_node(path: Path) -> JSONDict:
+    return {"uri": path_to_uri(str(path)), "name": "x", "kind": 12, "range": _FIRST_LINE.model_dump()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prepare", "follow", "method", "edge"),
+    [
+        ("prepare_call_hierarchy", "get_incoming_calls", "callHierarchy/incomingCalls", "from"),
+        ("prepare_call_hierarchy", "get_outgoing_calls", "callHierarchy/outgoingCalls", "to"),
+        ("prepare_type_hierarchy", "get_supertypes", "typeHierarchy/supertypes", None),
+        ("prepare_type_hierarchy", "get_subtypes", "typeHierarchy/subtypes", None),
+    ],
+)
+async def test_hierarchy_rejects_resynced_positions_without_sending(
+    tmp_path: Path, prepare: str, follow: str, method: str, edge: str | None
+) -> None:
+    sent, release = asyncio.Event(), asyncio.Event()
+    peer = tmp_path / "peer.py"
+    peer.write_text("x = 1\n", encoding="utf-8")
+
+    class HierarchyClient(OrderedClient):
+        async def send_request(self, name: str, params: dict[str, JSONValue]) -> JSONDict:
+            await super().send_request(name, params)
+            if name == method:
+                child = _hierarchy_node(peer)
+                return {"result": [{edge: child} if edge else child]}
+            sent.set()
+            await release.wait()
+            return {"result": [_hierarchy_node(sample)]}
+
+    client = HierarchyClient()
+    backend, sample = _diagnostics_harness(tmp_path, client)
+    if os.name == "nt":
+        await backend.ensure_file_open(str(peer.with_name("PEER.py")))
+    await backend.ensure_file_open(str(peer))
+    prepare_items, expand = getattr(backend, prepare), getattr(backend, follow)
+    pending = asyncio.create_task(prepare_items(str(sample), 0, 0))
+    await asyncio.wait_for(sent.wait(), timeout=2)
+    sample.write_text("\nx = 2\n", encoding="utf-8")
+    await backend.ensure_file_open(str(sample))
+    release.set()
+    (stale,) = await pending
+    (root,) = await prepare_items(str(sample), 1, 0)
+    with pytest.raises(PyrightError, match="stale"):
+        await expand(stale)
+    assert all(name != method for name, _ in client.requests)
+
+    peer.write_text("\nx = 3\n", encoding="utf-8")
+    await backend.ensure_file_open(str(peer.with_name("PEER.py") if os.name == "nt" else peer))
+    (descendant,) = await expand(root)
+    assert set(descendant.model_dump()) == {"name", "kind", "file_path", "range", "detail"}
+    with pytest.raises(PyrightError, match="stale"):
+        await expand(descendant)
+    await backend.close_for_test(str(sample))
+    with pytest.raises(PyrightError, match="stale"):
+        await expand(root)
+    await backend.ensure_file_open(str(sample))
+    with pytest.raises(PyrightError, match="stale"):
+        await expand(root)
+    assert [name for name, _ in client.requests].count(method) == 1
+
+
+@pytest.mark.asyncio
+async def test_hierarchy_replay_rejects_equal_version_from_previous_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = FakeLSPClient()
+    backend, sample = _diagnostics_harness(tmp_path, old)
+    replacement = FakeLSPClient({"initialize": {"result": {"capabilities": {}}}})
+    monkeypatch.setattr(backend, "_startup_command", ["fake-pyright"])
+    monkeypatch.setattr(backend, "_make_client", lambda: replacement)
+    monkeypatch.setattr(old, "send_request", AsyncMock(return_value={"result": [_hierarchy_node(sample)]}))
+    (item,) = await backend.prepare_call_hierarchy(str(sample), 0, 0)
+    monkeypatch.setattr(old, "send_request", AsyncMock(side_effect=BrokenPipeError("gone")))
+    with pytest.raises(PyrightError, match="stale"):
+        await backend.get_incoming_calls(item)
+    assert any(name == "textDocument/didOpen" for name, _ in replacement.notifications)
+    assert all(name != "callHierarchy/incomingCalls" for name, _ in replacement.requests)
+
+
 async def _open_dependency(tmp_path: Path) -> tuple[DiagnosticsHarness, OrderedClient, Path, Path]:
     client = OrderedClient()
     backend, importer = _diagnostics_harness(tmp_path, client)
