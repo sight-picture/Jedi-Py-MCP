@@ -16,9 +16,10 @@ from python_refactor_mcp.errors import ParseProbeError, SourceTooDeepError, Tool
 from python_refactor_mcp.util import cst_parse
 
 _DEPTH = 20_000
+_DEEP_EXPRESSION = "(a + " * _DEPTH + "a" + ")" * _DEPTH
 
 _CRASH_SHAPES = {
-    "parens": "x = " + "(" * _DEPTH + "a" + ")" * _DEPTH + "\n",
+    "parens": "x = " + _DEEP_EXPRESSION + "\n",
     "call": "x = a" + "()" * _DEPTH + "\n",
     "attribute": "x = a" + ".b" * _DEPTH + "\n",
     "power": "x = " + "**".join(["a"] * _DEPTH) + "\n",
@@ -47,7 +48,7 @@ from unittest.mock import AsyncMock
 from python_refactor_mcp.errors import SourceTooDeepError
 from python_refactor_mcp.tools.search.structural import structural_replace
 
-replacement = "(" * 20000 + "a" + ")" * 20000
+replacement = sys.stdin.read()
 try:
     asyncio.run(structural_replace(AsyncMock(), "m.Name('a')", replacement, file_path=sys.argv[1]))
 except SourceTooDeepError as exc:
@@ -55,9 +56,10 @@ except SourceTooDeepError as exc:
 """
 
 
-def _run_child(script: str, argument: Path) -> str:
+def _run_child(script: str, argument: Path, stdin: str | None) -> str:
     completed = subprocess.run(
         [sys.executable, "-c", script, str(argument)],
+        input=stdin,
         capture_output=True,
         text=True,
         timeout=120,
@@ -74,7 +76,7 @@ def test_structural_search_survives_a_file_that_crashes_the_parser(shape: str, t
     (tmp_path / "good.py").write_text("print('ok')\n", encoding="utf-8")
     (tmp_path / "deep.py").write_text(_CRASH_SHAPES[shape], encoding="utf-8")
 
-    found, scanned, failures = json.loads(_run_child(_SEARCH_SCRIPT, tmp_path))
+    found, scanned, failures = json.loads(_run_child(_SEARCH_SCRIPT, tmp_path, None))
 
     assert (found, scanned, failures) == (1, 1, [["deep.py", "SourceTooDeepError"]])
 
@@ -84,7 +86,7 @@ def test_structural_replace_rejects_a_replacement_that_crashes_the_parser(tmp_pa
     target = tmp_path / "target.py"
     target.write_text("x = a\n", encoding="utf-8")
 
-    assert "too deeply nested" in _run_child(_REPLACE_SCRIPT, target)
+    assert "too deeply nested" in _run_child(_REPLACE_SCRIPT, target, _DEEP_EXPRESSION)
 
 
 def test_deep_source_is_reported_as_invalid_input_naming_the_subject() -> None:
