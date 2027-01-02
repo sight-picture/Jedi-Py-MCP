@@ -6,12 +6,13 @@ Settings and saved data: ADR 0022. Moves and renames: ADR 0023.
 from __future__ import annotations
 
 import os
-import sys
 from collections.abc import Sequence
+from contextlib import closing
+from copy import copy
 from pathlib import Path
 from typing import Any, cast
 
-from rope.base import fscommands, taskhandle  # type: ignore[import-untyped]
+from rope.base import exceptions, fscommands, taskhandle  # type: ignore[import-untyped]
 from rope.base.change import (  # type: ignore[import-untyped]
     ChangeContents,
     ChangeSet,
@@ -23,7 +24,7 @@ from rope.base.project import Project  # type: ignore[import-untyped]
 from rope.contrib.fixmodnames import FixModuleNames  # type: ignore[import-untyped]
 from rope.refactor.rename import Rename  # type: ignore[import-untyped]
 
-from python_refactor_mcp.errors import ToolInputError
+from python_refactor_mcp.errors import RopeError, ToolInputError
 from python_refactor_mcp.util.diff import write_bytes_atomic
 
 # rope documents ``None`` as "use no rope folder" but annotates the parameters as non-optional.
@@ -194,37 +195,6 @@ class WorkspaceRename(Rename):  # type: ignore[misc]
         changes.add_change(MoveResource(resource, destination, exact=True))
 
 
-class WorkspaceFixModuleNames(FixModuleNames):  # type: ignore[misc]
-    """rope's module-name fixer, built on :class:`WorkspaceRename`.
-
-    rope's loop constructs its own ``Rename`` and, when a rename fails, undoes one history
-    entry more than it made, reverting an earlier refactoring.
-    """
-
-    def get_changes(self, fixer: Any = str.lower, task_handle: Any = taskhandle.DEFAULT_TASK_HANDLE) -> Any:
-        """Rename one module at a time on disk, revert every rename and return them as one set."""
-        project = self.project
-        mark = len(project.history.undo_list)
-        limit = int(project.prefs.get("max_history_items"))
-        # rope trims history, which would leave renames that can no longer be reverted.
-        project.prefs.set("max_history_items", sys.maxsize)
-        originals = RecordedBytes()
-        merged = ChangeSet("Fixing module names")
-        try:
-            while (resource := next(iter(self._tobe_fixed(fixer)), None)) is not None:
-                renamer = WorkspaceRename(project, resource)
-                changes = renamer.get_changes(fixer(self._name(resource)), task_handle=task_handle)
-                originals.do(project, changes)
-                for leaf in basic_changes(changes):
-                    merged.add_change(leaf)
-        finally:
-            try:
-                rewind(project, mark, originals)
-            finally:
-                project.prefs.set("max_history_items", limit)
-        return merged
-
-
 class WorkspaceProject(Project):  # type: ignore[misc]
     """A rope project that takes no settings or saved data from its root.
 
@@ -257,3 +227,199 @@ class WorkspaceProject(Project):  # type: ignore[misc]
         for key, value in prefs.items():
             self.prefs.set(key, value)
         self._init_other_parts()
+
+
+def _child(parent: str, name: str) -> str:
+    return f"{parent}/{name}" if parent else name
+
+
+class _ModuleTree:
+    """Keep original observations separate from the pending edits, keyed by original spelling."""
+
+    def __init__(self, project: Any) -> None:
+        self.live = project
+        self._entries: dict[str, dict[str, None] | None] = {}
+        self._kinds: dict[str, tuple[bool | None, bool]] = {}
+        self._bytes: dict[str, bytes] = {}
+        self._aliases: dict[tuple[str, str], bool] = {}
+        self.names: dict[str, dict[str, str]] = {}
+        self.edits: dict[str, bytes] = {}
+        self.sources = list(project.prefs.get("source_folders", []))
+
+    def physical(self, path: str) -> str:
+        return str(self.live.get_file(path).real_path)
+
+    def entries(self, parent: str) -> dict[str, None] | None:
+        if parent not in self._entries:
+            try:
+                self._entries[parent] = dict.fromkeys(os.listdir(self.physical(parent)))
+            except OSError:
+                # Rope allows a direct lookup even if the folder cannot be listed.
+                self._entries[parent] = None
+        return self._entries[parent]
+
+    def kind(self, path: str) -> tuple[bool | None, bool]:
+        """Return folder status (None for missing) and whether the entry is a link."""
+        if path not in self._kinds:
+            try:
+                folder = self.live.get_resource(path).is_folder()
+            except exceptions.ResourceNotFoundError:
+                folder = None
+            self._kinds[path] = folder, os.path.islink(self.physical(path))
+        return self._kinds[path]
+
+    def read(self, path: str) -> bytes:
+        if path in self.edits:
+            return self.edits[path]
+        if path not in self._bytes:
+            self._bytes[path] = self.live.get_file(path).read_bytes()
+        return self._bytes[path]
+
+    def _alias(self, first: str, second: str) -> bool:
+        key = first, second
+        if key not in self._aliases:
+            self._aliases[key] = (
+                self.kind(first)[0] is not None
+                and self.kind(second)[0] is not None
+                and os.path.samefile(self.physical(first), self.physical(second))
+            )
+        return self._aliases[key]
+
+    def origin(self, path: str) -> str:
+        """Resolve logical components without folding distinct siblings on case-sensitive volumes."""
+        parent = ""
+        for name in path.split("/"):
+            moves = self.names.get(parent, {})
+            original = next((old for old, new in moves.items() if new == name), None)
+            if original is None:
+                # A direct probe into an ignored tree does not authorize listing it.
+                entries = self._entries.get(parent)
+                original = name
+                requested = _child(parent, name)
+                if name and entries and name not in entries and self.kind(requested)[0] is not None:
+                    for entry in entries:
+                        if entry.casefold() == name.casefold() and self._alias(requested, _child(parent, entry)):
+                            original = entry
+                            break
+                if original in moves and not self._alias(_child(parent, original), _child(parent, moves[original])):
+                    raise exceptions.ResourceNotFoundError(path)
+            parent = _child(parent, original)
+        return parent
+
+    def projected(self, path: str) -> str:
+        parent = ""
+        parts = []
+        for name in path.split("/"):
+            parts.append(self.names.get(parent, {}).get(name, name))
+            parent = _child(parent, name)
+        return "/".join(parts)
+
+    def verify(self) -> None:
+        """Check both positive and negative import lookups against the unmodified namespace."""
+        try:
+            now = _ModuleTree(self.live)
+            if (
+                any(now.entries(path) != entries for path, entries in self._entries.items())
+                or any(now.kind(path) != kind for path, kind in self._kinds.items())
+                or any(now._alias(*pair) != same for pair, same in self._aliases.items())
+                or any(now.read(path) != data for path, data in self._bytes.items())
+            ):
+                raise RopeError("The workspace changed during module rename planning. Nothing was applied.")
+        except OSError as exc:
+            raise RopeError("The workspace changed or became unreadable during module rename planning.") from exc
+
+
+class _ModuleView(WorkspaceProject):
+    """A fresh Rope cache for one rename, reading the pending tree without applying it."""
+
+    def __init__(self, tree: _ModuleTree) -> None:
+        self.tree = tree
+        # Project creates a missing root. Use the filesystem root until that check
+        # finishes, even when the configured temp directory is inside the workspace.
+        super().__init__("/")
+
+    def _init_prefs(self, prefs: dict[str, Any]) -> None:
+        self._address = self.tree.live.address
+        self.prefs = copy(self.tree.live.prefs)
+        self.prefs.callbacks = {}
+        self.prefs.add_callback("ignored_resources", self.ignored.set_patterns)
+        self.ignored.set_patterns(self.tree.live.ignored.patterns)
+        self.prefs.source_folders = [self.tree.projected(path) for path in self.tree.sources]
+        self._init_other_parts()
+
+    def _get_resource_path(self, name: str) -> str:
+        return self.tree.physical(self.tree.origin(name))
+
+    def get_resource(self, resource_name: str) -> Any:
+        folder, _ = self.tree.kind(self.tree.origin(resource_name))
+        if folder is None:
+            raise exceptions.ResourceNotFoundError(resource_name)
+        return self.get_folder(resource_name) if folder else self.get_file(resource_name)
+
+    def get_file(self, path: str) -> Any:
+        # Keep Rope's exact resource classes: equality requires matching classes and paths.
+        file: Any = super().get_file(path)
+        file.read_bytes = lambda: self.tree.read(self.tree.origin(path))
+        return file
+
+    def get_folder(self, path: str) -> Any:
+        folder: Any = super().get_folder(path)
+        folder.get_children = lambda: self._children(path)
+        return folder
+
+    def is_ignored(self, resource: Any) -> bool:
+        return self.tree.kind(self.tree.origin(resource.path))[1] or bool(super().is_ignored(resource))
+
+    def _children(self, path: str) -> list[Any]:
+        parent = self.tree.origin(path)
+        moves = self.tree.names.get(parent, {})
+        children = []
+        for name in self.tree.entries(parent) or ():
+            try:
+                child = self.get_resource(_child(path, moves.get(name, name)))
+            except exceptions.ResourceNotFoundError:
+                continue
+            if not self.is_ignored(child):
+                children.append(child)
+        return children
+
+
+class WorkspaceFixModuleNames(FixModuleNames):  # type: ignore[misc]
+    """Plan sequential renames without executing changes or touching the project's history."""
+
+    def get_changes(self, fixer: Any = str.lower, task_handle: Any = taskhandle.DEFAULT_TASK_HANDLE) -> Any:
+        """Return a single change set bound to the live project."""
+        self.tree = _ModuleTree(self.project)
+        merged = ChangeSet("Fixing module names")
+        while True:
+            with closing(_ModuleView(self.tree)) as view:
+                if not merged.changes:
+                    for file in view.get_python_files():
+                        view.get_file(file.path).read_bytes()
+                    self.tree.sources = [self.tree.origin(path) for path in self.tree.sources]
+                scan = FixModuleNames(view)
+                resource = next(iter(scan._tobe_fixed(fixer)), None)
+                if resource is None:
+                    return merged
+                renamer = WorkspaceRename(view, resource)
+                changes = renamer.get_changes(fixer(scan._name(resource)), task_handle=task_handle)
+                for leaf in basic_changes(changes):
+                    self._append(merged, leaf)
+
+    def _append(self, merged: Any, leaf: Any) -> None:
+        resource = leaf.resource
+        origin = self.tree.origin(resource.path)
+        if isinstance(leaf, ChangeContents):
+            file = self.project.get_file(resource.path)
+            old = resource.read()
+            file.newlines = resource.newlines
+            merged.add_change(ChangeContents(file, leaf.new_contents, old))
+            self.tree.edits[origin] = fscommands.unicode_to_file_data(leaf.new_contents, newlines=file.newlines)
+        elif isinstance(leaf, MoveResource):
+            get = self.project.get_folder if resource.is_folder() else self.project.get_file
+            merged.add_change(MoveResource(get(resource.path), leaf.new_resource.path, exact=True))
+            require_free_destinations(merged)
+            parent, _, name = origin.rpartition("/")
+            self.tree.names.setdefault(parent, {})[name] = leaf.new_resource.name
+        else:
+            raise RopeError(f"Unexpected module rename operation: {type(leaf).__name__}")

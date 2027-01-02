@@ -6,14 +6,19 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
+import platformdirs
 import pytest
 
 from python_refactor_mcp.backends.rope_backend import RopeBackend
+from python_refactor_mcp.backends.rope_project import WorkspaceRename
 from python_refactor_mcp.config import ServerConfig
-from python_refactor_mcp.errors import ToolInputError
+from python_refactor_mcp.errors import RopeError, ToolInputError
 
 _TAKEN = "destination is already taken"
 
@@ -199,6 +204,104 @@ async def test_redo_allows_a_move_that_fills_a_path_an_earlier_move_vacates(tmp_
     assert _tree(tmp_path) == after
 
 
+_FIX_FILES = {"Mod.py": b"x = 1\n", "u.py": b"import Mod\n"}
+
+
+async def _seed_history(backend: RopeBackend, root: Path) -> Any:
+    for line in range(2):
+        params = {"file_path": str(root / "keep.py"), "line": line, "character": 0, "new_name": f"var{line}"}
+        assert (await backend.apply_transaction([("rename_symbol", params)]))["committed"]
+    await backend.undo()
+    history = backend._require_project().history
+    assert len(history.undo_list) == len(history.redo_list) == 1
+    return history
+
+
+@pytest.mark.asyncio
+async def test_fix_module_names_preview_never_writes_or_discards_redo(tmp_path: Path) -> None:
+    _write(tmp_path, {**_FIX_FILES, "keep.py": b"a = 1\nb = 2\n"})
+    backend = _backend(tmp_path)
+    history = await _seed_history(backend, tmp_path)
+    undo, redo = list(history.undo_list), list(history.redo_list)
+    before = _tree(tmp_path)
+    fs = backend._require_project().fscommands
+    with (
+        patch.object(tempfile, "tempdir", str(tmp_path)),
+        patch.object(os, "mkdir", wraps=os.mkdir) as mkdir,
+        patch.object(fs, "write", wraps=fs.write) as write,
+        patch.object(fs, "move", wraps=fs.move) as move,
+    ):
+        result = await backend.fix_module_names(apply=False)
+    assert not write.called and not move.called
+    assert not any(Path(call.args[0]).is_relative_to(tmp_path) for call in mkdir.call_args_list)
+    assert _tree(tmp_path) == before
+    assert (history.undo_list, history.redo_list) == (undo, redo)
+    assert [(e.file_path, e.new_text) for e in result.edits] == [(str(tmp_path / "u.py"), "import mod\n")]
+    assert [(op.path, op.new_path) for op in result.file_operations] == [
+        (str(tmp_path / "Mod.py"), str(tmp_path / "mod.py"))
+    ]
+    await backend.redo()
+    assert (tmp_path / "keep.py").read_text() == "var0 = 1\nvar1 = 2\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shadowed", [False, True])
+async def test_fix_module_names_resolves_ignored_source_folder(tmp_path: Path, shadowed: bool) -> None:
+    (tmp_path / "venv").mkdir()
+    files = {**_FIX_FILES, **({"venv/Mod.py": b"x = 2\n"} if shadowed else {})}
+    _write(tmp_path, files)
+    backend = _backend(tmp_path, source_folders=["venv"], ignored_resources=["venv"])
+    before = _tree(tmp_path)
+    result = await backend.fix_module_names(apply=False)
+    assert _tree(tmp_path) == before
+    assert len(result.file_operations) == 1
+    assert [e.new_text for e in result.edits] == ([] if shadowed else ["import mod\n"])
+    await backend.fix_module_names(apply=True)
+    before["mod.py"] = before.pop("Mod.py")
+    if not shadowed:
+        before["u.py"] = b"import mod\n"
+    assert _tree(tmp_path) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["content", "new-importer", "directory", "add-shadow", "remove-shadow"])
+async def test_fix_module_names_refuses_stale_inputs(
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "venv").mkdir()
+    if change == "directory":
+        (tmp_path / "Mod").mkdir()
+    if change == "remove-shadow":
+        _write(tmp_path, {"venv/Mod.py": b"x = 2\n"})
+    _write(tmp_path, {**_FIX_FILES, "keep.py": b"a = 1\nb = 2\n"})
+    backend = _backend(tmp_path, source_folders=["venv"], ignored_resources=["venv"])
+    history = await _seed_history(backend, tmp_path)
+    undo, redo = list(history.undo_list), list(history.redo_list)
+    original = WorkspaceRename.get_changes
+    expected = {}
+
+    def rename(*args: Any, **kwargs: Any) -> Any:
+        changes = original(*args, **kwargs)
+        if change == "content":
+            _write(tmp_path, {"u.py": b"import Mod\nx = 2\n"})
+        elif change == "new-importer":
+            _write(tmp_path, {"src/new.py": b"import Mod\n"})
+        elif change == "directory":
+            (tmp_path / "Mod").rmdir()
+        elif change == "add-shadow":
+            _write(tmp_path, {"venv/Mod.py": b"x = 2\n"})
+        else:
+            (tmp_path / "venv/Mod.py").unlink()
+        expected.update(_tree(tmp_path))
+        return changes
+
+    monkeypatch.setattr(WorkspaceRename, "get_changes", rename)
+    with pytest.raises(RopeError, match="changed"):
+        await backend.fix_module_names(apply=True)
+    assert expected and _tree(tmp_path) == expected
+    assert (history.undo_list, history.redo_list) == (undo, redo)
+
+
 @pytest.mark.asyncio
 async def test_refused_fix_module_names_keeps_history_and_line_endings(tmp_path: Path) -> None:
     """One rename can proceed and one cannot: neither is kept and earlier history survives."""
@@ -252,6 +355,41 @@ def case_sensitive_root(tmp_path: Path) -> Path:
         if result.returncode:
             pytest.skip(f"fsutil cannot make a case-sensitive folder: {result.stdout.strip()}")
     return root
+
+
+@pytest.mark.asyncio
+async def test_fix_module_names_distinguishes_case_twin_importers(case_sensitive_root: Path) -> None:
+    root = case_sensitive_root
+    files = {"Foo/a.py": b"import Mod\nx = 1\n", "foo/a.py": b"import Mod\nx = 2\n"}
+    _write(root, {"Mod.py": b"", **files})
+    backend = _backend(root)
+    before = _tree(root)
+    result = await backend.fix_module_names(apply=False)
+    assert _tree(root) == before
+    expected = {name: data.replace(b"Mod", b"mod") for name, data in files.items()}
+    assert {e.file_path: e.new_text.encode() for e in result.edits} == {
+        str(root / name): data for name, data in expected.items()
+    }
+    await backend.fix_module_names(apply=True)
+    assert _tree(root) == {"Foo": None, "foo": None, "mod.py": b"", **expected}
+
+
+@pytest.mark.asyncio
+async def test_fix_module_names_projects_configured_sources(
+    case_sensitive_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = case_sensitive_root / "ws"
+    settings = b'[tool.rope]\nsource_folders=["Pkg/src"]\n'
+    _write(case_sensitive_root, {"pytool.toml": settings})
+    monkeypatch.setattr(platformdirs, "user_config_dir", lambda *args, **kwargs: str(case_sensitive_root))
+    _write(root, {"Pkg/__init__.py": b"", "Pkg/src/a.py": b"x = 1\n"})
+    backend = _backend(root)
+    before = _tree(root)
+    result = await backend.fix_module_names(apply=False)
+    assert result.file_operations and _tree(root) == before
+    await backend.fix_module_names(apply=True)
+    assert _tree(root) == {name.replace("Pkg", "pkg"): data for name, data in before.items()}
+    assert (case_sensitive_root / "pytool.toml").read_bytes() == settings
 
 
 @pytest.mark.asyncio
