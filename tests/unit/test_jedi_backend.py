@@ -97,6 +97,45 @@ async def test_line_conversion_is_zero_based(jedi_backend: tuple[JediBackend, Pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "cursor", "name", "position"),
+    [
+        (None, (4, 6), "make_thing", (3, 4)),
+        (None, (1, 6), "MyThing", (0, 6)),
+        (
+            "class Worker:\n    async   def \\\n          run(self):\n        return 42\n",
+            (3, 10),
+            "run",
+            (2, 10),
+        ),
+    ],
+)
+async def test_get_context_fallback_matches_jedi_definition_name_position(
+    jedi_backend: tuple[JediBackend, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    source: str | None,
+    cursor: tuple[int, int],
+    name: str,
+    position: tuple[int, int],
+) -> None:
+    """The AST fallback points to the definition name, even across a continued header."""
+    backend, module = jedi_backend
+    if source is not None:
+        module.write_text(source, encoding="utf-8")
+
+    context = await backend.get_context(str(module), *cursor)
+    assert context is not None and context.full_name
+    assert context.name == name
+    assert (context.line, context.character) == position
+
+    monkeypatch.setattr(jedi.Script, "get_context", lambda self, **kwargs: SimpleNamespace(type="module", name=""))
+    fallback = await backend.get_context(str(module), *cursor)
+    assert fallback is not None
+    assert fallback.name == context.name
+    assert (fallback.line, fallback.character) == (context.line, context.character)
+
+
+@pytest.mark.asyncio
 async def test_get_signatures_returns_signature_info(jedi_backend: tuple[JediBackend, Path]) -> None:
     """Jedi signatures API returns a structured signature model at call sites."""
     backend, module = jedi_backend
