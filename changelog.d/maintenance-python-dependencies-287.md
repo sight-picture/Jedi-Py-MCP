@@ -1,0 +1,1 @@
+- **Maintenance:** Updated locked Python dependencies, including MCP 2.4.1, LibCST 1.10.0, HTTPX2 2.18.2, and Ruff 0.17.8.
