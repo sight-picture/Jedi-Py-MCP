@@ -49,7 +49,6 @@
 
 | id | pri | deps | do | size | detail |
 |----|-----|------|----|------|--------|
-| `inline-parameter-keeps-parameter` | High | — | **Make inline_parameter match its contract** — The parameter stays although the docstring and docs say it is removed. [type: bug] [source: remediate-20261225] | M | items/inline-parameter-keeps-parameter.md |
 
 ## Medium
 
@@ -90,14 +89,13 @@
 | `ruff-format-drift` | Low | — | **ruff format flags 81 files repo-wide; CI gates only 5** — Decide: run ruff format over the tree and gate it in the justfile, or document why only the converter files are gated; today 81 files would be reformatted. [type: debt] [source: remediate-20261117] | M | items/ruff-format-drift.md |
 | `newline-handling-duplicates` | Low | — | **Newline normalisation copied across writers** — reuse one public helper (diff._normalize_newlines) in cst_apply and docstrings; make format and lint_fix write via write_atomic_if_unchanged like the other writers. [type: debt] [source: remediate-20261117] | L | items/newline-handling-duplicates.md |
 | `path-resolve-triple-copy` | Low | — | **directory resolve-or-default logic copied three times** — Extract one helper for resolving an optional directory against the workspace root and use it in diagnostics, search and outline; outline also adds an is_dir check. [type: debt] [source: remediate-20261117] | M | items/path-resolve-triple-copy.md |
-| `abandoned-worker-delays-process-exit` | Low | — | **Abandoned worker threads can delay process exit** — asyncio.run's executor shutdown joins a stuck rope worker: bound it or use a daemon-thread strategy. [type: bug] [source: remediate-20261117] | M | items/abandoned-worker-delays-process-exit.md |
+| `abandoned-worker-delays-process-exit` | Low | — | **BLOCKED: shutdown guarantee decision** — Bound exit with a stuck worker while preserving ADR 0016 completion of writes already begun. [type: bug] [source: remediate-20261117] | M | items/abandoned-worker-delays-process-exit.md |
 | `python-files-blocking-walk` | Low | — | **Keep Python discovery from blocking requests** — Move the synchronous workspace traversal off the event-loop thread or bound it. [type: debt] [source: remediate-20261117] | M | items/python-files-blocking-walk.md |
 | `scan-open-documents-left-open` | Low | — | **Tolerant scans leave the documents they opened open** — get_workspace_diagnostics and dead_code_detection use close_opened=False, so every scan grows the Pyright open set until restart; reuse the PR #228 scan ownership to close what they opened. [type: bug] [source: remediate-20261117] | M | items/scan-open-documents-left-open.md |
 | `venv-sync-blocked-by-live-mcp` | Low | — | **uv sync cannot run beside the repo's MCP servers** — runtime.md's uv sync recreates .venv held by the live servers and fails half-deleted; give a non-destructive sync and a venv-drift check (declared dep missing, e.g. pytest-xdist). [type: debt] [source: remediate-20261117] | S | items/venv-sync-blocked-by-live-mcp.md |
 | `integration-tests-skip-silently-without-venv` | Low | — | **Integration tests skip silently without .venv** — conftest skips when .venv is absent (always in a worktree) and test-integration.ps1 falls back to PATH python; use sys.executable or fail loudly. [type: bug] [source: remediate-20261117] | S | items/integration-tests-skip-silently-without-venv.md |
 | `sanctioned-roots-output-dir` | Low | sanctioned-roots-workspace-selection | **output_dir sanctioned-root check on top of workspace confinement (piece D)** — Keep resolve_workspace_dir confinement to the call workspace and add the sanctioned-root check; refuse an absolute output_dir with no determinable workspace. [type: bug] [source: remediate-20261117] | M | items/sanctioned-roots-output-dir.md |
 | `semantic-references-cross-checkout` | Low | — | **Avoid mixing declarations from parallel checkouts** — Attribute combined reference locations to the correct workspace and preserve legitimate external declarations. [type: bug] [source: remediate-20261216] | S | items/semantic-references-cross-checkout.md |
-| `hierarchy-followup-stale-positions` | Low | — | **Keep hierarchy item positions valid across resync** — A concurrent resync can shift text under them. [type: bug] [source: remediate-20261225] | S | items/hierarchy-followup-stale-positions.md |
 | `jedi-fallback-swallows-errors` | Low | — | **Report Jedi fallback failures** — A timeout or error returns an empty or unknown result instead of a failure. [type: bug] [source: remediate-20261225] | M | items/jedi-fallback-swallows-errors.md |
 | `diagnostic-hint-severity-always-empty` | Low | — | **Settle the advertised hint severity** — get_diagnostics documents hints but never returns one. [type: bug] [source: remediate-20261225] | M | items/diagnostic-hint-severity-always-empty.md |
 | `unused-imports-quoted-annotation` | Low | — | **Count quoted annotations as import use** — find_unused_imports reports an import used only in a quoted annotation. [type: bug] [source: remediate-20261225] | S | items/unused-imports-quoted-annotation.md |
@@ -108,7 +106,6 @@
 | `folding-ranges-decode-failure` | Low | — | **Survive non-UTF-8 files in folding ranges** — The AST fallback raises a raw decode error. [type: bug] [source: remediate-20261225] | S | items/folding-ranges-decode-failure.md |
 | `write-tools-raw-decode-errors` | Low | — | **Type decode errors on write tools** — A non-UTF-8 file raises a raw UnicodeDecodeError. [type: bug] [source: remediate-20261225] | L | items/write-tools-raw-decode-errors.md |
 | `ast-byte-offsets-used-as-columns` | Low | — | **Convert AST byte offsets to columns** — Non-ASCII text earlier on a line shifts reported ranges. [type: bug] [source: remediate-20261225] | M | items/ast-byte-offsets-used-as-columns.md |
-| `jedi-context-keyword-column` | Low | — | **Report the name column in get_context** — The AST fallback reports the def keyword column. [type: bug] [source: remediate-20261225] | S | items/jedi-context-keyword-column.md |
 | `splitlines-ast-line-mismatch` | Low | — | **Split lines the way ast counts them** — A form feed makes line indexes disagree with AST positions. [type: bug] [source: remediate-20261225] | M | items/splitlines-ast-line-mismatch.md |
 | `pyright-gate-scans-worktrees` | Low | — | **Keep worktrees out of the Pyright gate** — just ci in the primary checkout runs pyright for over ten minutes. [type: bug] [source: remediate-20261225] | S | items/pyright-gate-scans-worktrees.md |
 | `history-files-affected-empty` | Low | — | **Report affected files in history** — get_refactoring_history always returns an empty files list. [type: bug] [source: remediate-20261225] | S | items/history-files-affected-empty.md |
@@ -125,6 +122,9 @@
 | `rename-fails-on-latin1-importer` | Low | — | **Rename through a latin-1 importer** — rename_symbol fails when an importer is latin-1 with a coding cookie. [type: bug] [source: remediate-20261225] | S | items/rename-fails-on-latin1-importer.md |
 | `transaction-snapshot-read-failure` | Low | — | **Reject failed transaction snapshots** — Surface original-source read failures before applying; never fabricate an empty original. [type: bug] [source: doc-audit-20261226] | S | items/transaction-snapshot-read-failure.md |
 | `intent-benchmark-runner` | Low | — | **Expose the existing intent benchmark** — Add a documented recipe preserving its explicit workspace/output arguments. [type: feature] [source: doc-audit-20261226] | S | items/intent-benchmark-runner.md |
+| `pyright-cold-reference-failure` | Low | — | **Cold reference lookup fails during setup** — Isolate the failed request and preserve explicit backend errors. [type: bug] [source: remediate-20270102] | M | items/pyright-cold-reference-failure.md |
+| `jedi-named-module-hides-scope` | Low | — | **Named module hides enclosing scope** — Return the same function on an assert keyword and its expression. [type: bug] [source: remediate-20270102] | S | items/jedi-named-module-hides-scope.md |
+| `introduce-parameter-call-description` | Low | — | **Correct introduce_parameter guidance** — Align the advertised scope of edits with actual default handling. [type: bug] [source: remediate-20270102] | M | items/introduce-parameter-call-description.md |
 
 ## Defer
 
