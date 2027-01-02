@@ -17,3 +17,5 @@
 ## Notes
 
 2027-01-02. Gated real Rope preview bacbb04, both tools. With K=5 and f(a=K,b=4), consumer importing only f receives f(K). With a=7, x=(1,), f(*x) becomes f(7,*x), changing (1,4) to (7,1). Cold-reviewed option checks each mapping before copying, refusing names in copied expressions and argument unpacking. Awaiting D8 approval including the effect on safe same-module cases. Non-inline unpacking is tracked separately.
+
+2027-01-02 operator approved narrow typed refusals where necessary to prevent unsafe refactorings, with ADR and migration notes and review before merge. Approval does not cover blanket restrictions on otherwise safe inputs. The broader proposal above remains undecided.
