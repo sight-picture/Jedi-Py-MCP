@@ -120,6 +120,18 @@ async def test_immediate_write_tools_state_no_preview() -> None:
 
 
 @pytest.mark.asyncio
+async def test_history_descriptions_warn_undo_can_skip_standalone_edits() -> None:
+    warning = "Ordinary text-only edits applied outside a change stack are not recorded"
+    for profile in TOOL_PROFILES:
+        descriptions = {tool.name: tool.description for tool in await _profile_tools(profile)}
+        assert warning in descriptions["get_refactoring_history"], profile
+        if profile == "refactoring":
+            undo = descriptions["undo_refactoring"]
+            assert warning in undo
+            assert "revert an earlier recorded operation" in undo
+
+
+@pytest.mark.asyncio
 async def test_inline_parameter_description_states_call_site_and_signature_contract() -> None:
     tools = await _profile_tools("refactoring")
     description = next(tool.description for tool in tools if tool.name == "inline_parameter")

@@ -1,0 +1,1 @@
+- **Fixed:** Tool descriptions now warn that ordinary text-only edits applied outside a change stack leave no history entry, so undo can revert an earlier recorded operation. Undo behavior is unchanged.
