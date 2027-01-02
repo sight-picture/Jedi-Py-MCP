@@ -1877,6 +1877,8 @@ class RopeBackend:
             project.validate(project.root)
             fixer = WorkspaceFixModuleNames(project)
             changes = fixer.get_changes()
+            if apply:
+                fixer.tree.verify()
             return self._build_result(changes, "Fixed module names to PEP 8 convention", apply)
 
         return await self._dispatch(_work, "rope.fix_module_names")

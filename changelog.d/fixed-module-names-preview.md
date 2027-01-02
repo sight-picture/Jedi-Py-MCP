@@ -1,0 +1,1 @@
+- **Fixed:** Previewing module name fixes leaves files and undo and redo history untouched. Applying the fixes stops if inputs change during planning.
